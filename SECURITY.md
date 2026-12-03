@@ -18,9 +18,12 @@ Include, as far as you can:
 
 | Step | Target |
 |---|---|
-| Acknowledgement of your report | within 3 business days |
-| First assessment (valid or not, severity) | within 10 business days |
+| Acknowledgement of your report | within 24 hours for critical reports, within 72 hours for all others |
+| First assessment (valid or not, severity) | within 3 days for critical reports, within 7 days for all others |
 | Status updates until the fix ships | at least every 14 days |
+| Reward payment | within 14 days after the fix is confirmed and the payout check is complete |
+
+These are the same times as the security policy at https://cot.gg/security, which also holds the reward table.
 
 We tell you when the fix is released and, with your permission, credit you in the release notes.
 
@@ -44,6 +47,11 @@ Out of scope:
 - third-party code in `web/vendor/` (report upstream; tell us if it affects the game);
 - denial of service by volume, social engineering, physical attacks, and reports from automated
   scanners without a demonstrated impact.
+
+The bounty target is the live build (play.cot.gg and its API) at the time of the report. This
+repository is the reading reference and is updated after each batch of fixes; a finding that only
+exists in an older published release of this repository and is already fixed in the live build is
+out of scope.
 
 ## Safe harbor
 

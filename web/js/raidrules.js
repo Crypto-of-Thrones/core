@@ -3,7 +3,8 @@ import { livePrices, liveIndexed, rewardBase } from './realmlive.js';
 import { t } from './i18nsafe.js';
 
 export const LEAGUE = {
-  hours: [0],
+  hours: [1],
+  hoursBefore: [0],
   entry: { common: 300, uncommon: 450, rare: 600, epic: 1000, legendary: 1500, mythic: 2500 },
   entryToPool: 0.8,
   poolShare: { common: 0.1, uncommon: 0.12, rare: 0.15, epic: 0.18, legendary: 0.2, mythic: 0.25 },
@@ -33,10 +34,15 @@ const pad = (n) => String(n).padStart(2, '0');
 export const utcTime = (at) => { const d = new Date(at); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`; };
 export const utcDay = (at) => new Date(at).toISOString().slice(0, 10);
 
+export const HOURS_CUT_DAY = '2026-12-02';
+
+export const hoursOn = (at) => (utcDay(at) >= HOURS_CUT_DAY ? LEAGUE.hours : LEAGUE.hoursBefore);
+
 export function fightsOfDay(now) {
   const day = Math.floor(now / DAY) * DAY;
-  const total = LEAGUE.hours.length;
-  return LEAGUE.hours.map((hr, i) => ({ id: `${utcDay(day)}#${i + 1}`, n: i + 1, total, at: day + hr * 3600e3 }));
+  const hours = hoursOn(day);
+  const total = hours.length;
+  return hours.map((hr, i) => ({ id: `${utcDay(day)}#${i + 1}`, n: i + 1, total, at: day + hr * 3600e3 }));
 }
 
 export function nextFight(now, done = []) {
@@ -54,12 +60,83 @@ export const VIGIL_WINDOW_ID = 'vigil';
 
 export const vigilWindowAt = (rows, now) => (rows || []).find((w) => w && w.start <= now && now < w.end) || null;
 
-export const vigilFightOn = (rows, at) => !!vigilWindowAt(rows, at);
+
+export const VIGIL_WINDOW_DAY = '2026-12-03';
+export const VIGIL_SIGNUP_MS = 3600e3;
+
+const MINUTE = 60e3;
+const WINDOW_ID_RE = /^(\d{4}-\d{2}-\d{2})#1@([01]\d|2[0-3])([0-5]\d)$/;
+const FIXED_ID_RE = /^(\d{4}-\d{2}-\d{2})#([1-9])$/;
+
+export function windowFight(at) {
+  const d = new Date(at);
+  return { id: `${utcDay(at)}#1@${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}`, n: 1, total: 1, at, lastAt: at };
+}
+
+export const isWindowFightId = (id) => WINDOW_ID_RE.test(String(id ?? ''));
+
+export function fightStartOf(id) {
+  const s = String(id ?? '');
+  let m = WINDOW_ID_RE.exec(s);
+  if (m) {
+    const at = Date.parse(`${m[1]}T${m[2]}:${m[3]}:00Z`);
+    return Number.isFinite(at) && utcDay(at) === m[1] && m[1] >= VIGIL_WINDOW_DAY ? at : null;
+  }
+  m = FIXED_ID_RE.exec(s);
+  if (!m) return null;
+  const day = Date.parse(`${m[1]}T00:00:00Z`);
+  if (!Number.isFinite(day) || utcDay(day) !== m[1]) return null;
+  const hours = hoursOn(day);
+  return Number(m[2]) <= hours.length ? day + hours[Number(m[2]) - 1] * 3600e3 : null;
+}
+
+const firstFightAt = (w) => (w && Number.isFinite(w.start) && Number.isFinite(w.end) ? Math.floor((w.start + VIGIL_SIGNUP_MS) / MINUTE) * MINUTE : NaN);
+
+const carries = (w, at) => {
+  const at0 = firstFightAt(w);
+  return Number.isFinite(at0) && Number.isFinite(at) && at >= at0 && at <= w.end && (at - at0) % DAY === 0;
+};
+
+function windowFightAfter(w, now, fought) {
+  const at0 = firstFightAt(w);
+  if (!Number.isFinite(at0)) return null;
+  for (let at = at0 + Math.max(0, Math.floor((now - at0) / DAY)) * DAY; at <= w.end; at += DAY) {
+    const f = windowFight(at);
+    if (at > now && !fought.has(f.id)) return f;
+  }
+  return null;
+}
+
+const earliestOf = (rows, now, done) => {
+  const fought = done instanceof Set ? done : new Set(done);
+  return (rows || []).map((w) => windowFightAfter(w, now, fought)).filter(Boolean).sort((a, b) => a.at - b.at)[0] || null;
+};
+
+export const vigilWindowNext = (rows, now, done = []) => earliestOf(rows, now, done);
+
+export const vigilNextFight = (rows, now, done = []) => vigilWindowNext(rows, now, done) || nextFight(now, done);
+
+export function vigilLastFight(rows, now) {
+  let best = null;
+  for (const w of rows || []) {
+    const at0 = firstFightAt(w);
+    const lim = Math.min(now, w?.end);
+    if (!Number.isFinite(at0) || lim < at0) continue;
+    const at = at0 + Math.floor((lim - at0) / DAY) * DAY;
+    if (!best || at > best.at) best = windowFight(at);
+  }
+  return best;
+}
+
+export function vigilFightOn(rows, id) {
+  const at = fightStartOf(id);
+  if (at == null) return false;
+  if (isWindowFightId(id)) return (rows || []).some((w) => carries(w, at));
+  return String(id).slice(0, 10) <= VIGIL_WINDOW_DAY && !!vigilWindowAt(rows, at);
+}
 
 export function vigilOpenFight(rows, now, done = []) {
-  const w = vigilWindowAt(rows, now);
-  const f = w && nextFight(now, done);
-  return f && f.at < w.end ? f : null;
+  return earliestOf((rows || []).filter((w) => w && w.start <= now && now < w.end), now, done);
 }
 
 export const holdsForFree = (wallet, held) => !!wallet && held >= LEAGUE.freeHold;

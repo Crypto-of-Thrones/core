@@ -3,7 +3,18 @@ import { embedded, hostI18n } from './hostbase.js';
 
 const I18N_MODULE = './i18n.js';
 export const gamePage = typeof document !== 'undefined' && !!document.querySelector?.('script[src*="js/main."]');
-const i18n = gamePage ? await import( I18N_MODULE).catch(() => null) : null;
+async function settled(ns) {
+  for (;;) {
+    try {
+      void ns.locale;
+      return ns;
+    } catch (err) {
+      if (!(err instanceof ReferenceError)) throw err;
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+}
+const i18n = gamePage ? await import( I18N_MODULE).then(settled).catch(() => null) : null;
 
 const dictionary = () => i18n || (embedded() ? hostI18n() : null);
 

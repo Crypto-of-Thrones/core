@@ -258,7 +258,7 @@ export function spinHeroes(spins, heroes) {
 export function wheelRolls(got, max = 15) {
   const heroes = (got || []).flatMap((s) => s.heroes || []);
   return {
-    rolls: heroes.slice(0, max).map(({ key, rarity, pity, battery }) => ({ key, rarity, pity, battery: battery === true })),
+    rolls: heroes.slice(0, max).map(({ key, rarity, pity, battery, mint }) => ({ key, rarity, pity, battery: battery === true, ...(mint ? { mint } : {}) })),
     ids: new Set(heroes.map((x) => x.id).filter((id) => id != null)),
   };
 }

@@ -1,4 +1,4 @@
-import { GEAR, GEAR_SLOTS, GEAR_POWER, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
+import { GEAR, GEAR_SLOTS, GEAR_POWER, EQUIP_COOL, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
 import { trainedMark } from './training.js';
 import { forgeBonus, forgeLevelOf, rushPrice } from './expedition.js';
 import { t } from './i18nsafe.js';
@@ -11,6 +11,8 @@ export const JEWEL_KEYS = Object.keys(JEWEL_SLOTS);
 export const ALL_SLOTS = [...SLOTS, ...JEWEL_KEYS];
 
 export const isJewel = (pieceOrSlot) => !!JEWEL_SLOTS[typeof pieceOrSlot === 'string' ? pieceOrSlot : pieceOrSlot?.slot];
+
+export const tierPlate = (piece) => (isJewel(piece) ? `<i class="gr-tier" aria-hidden="true">T${forgeLevelOf(piece.forge)}</i>` : '');
 
 const ORDER = Object.keys(RARITIES);
 
@@ -60,6 +62,7 @@ export function normalizeGear(g) {
     }
     if (Object.keys(keep).length) out.mercs[mid] = keep;
   }
+  for (const s of ALL_SLOTS) if (Number.isSafeInteger(g.cool?.[s])) (out.cool ||= {})[s] = g.cool[s];
   const n = Math.floor(Number(g.next));
   out.next = Number.isFinite(n) && n > 0 ? n : 1;
   for (const p of out.items) { const k = Number(p.id.replace(/^g/, '')); if (Number.isFinite(k) && k >= out.next) out.next = k + 1; }
@@ -176,25 +179,41 @@ export function wornByTest(g) {
 
 export const wearerGear = (g, mercId = null) => (mercId == null || mercId === 'hero' ? g : { items: g?.items || [], equipped: g?.mercs?.[mercId] || {} });
 
-export function equipPiece(g, pieceId, mercId = null) {
+export function equipPiece(g, pieceId, mercId = null, now = Date.now()) {
   const p = g?.items?.find((x) => x.id === pieceId);
   if (!p || !ALL_SLOTS.includes(p.slot)) return null;
+  if (mercId == null || mercId === 'hero') {
+    const cur = g.items.find((x) => x.id === g.equipped?.[p.slot] && x.id !== p.id);
+    if (cur && gearPower(gearDef(cur)) > gearPower(gearDef(p))) coolSlot(g, p.slot, now);
+  }
   takeOff(g, pieceId);
   if (mercId == null) g.equipped[p.slot] = p.id;
   else { g.mercs ||= {}; (g.mercs[mercId] ||= {})[p.slot] = p.id; }
   return p;
 }
 
-export function equipBlock(g, pieceId) {
-  if (!g?.items?.some((x) => x.id === pieceId)) return 'piece';
-  return wornBy(g, pieceId) !== null ? 'gearWorn' : '';
+export function equipBlock(g, pieceId, mercId = null, now = Date.now()) {
+  const p = g?.items?.find((x) => x.id === pieceId);
+  if (!p) return 'piece';
+  if (wornBy(g, pieceId) !== null) return 'gearWorn';
+  return (mercId == null || mercId === 'hero') && heroSlotCool(g, p.slot, now) ? 'gearCool' : '';
 }
 
-export function unequipSlot(g, slot, mercId = null) {
+export const heroSlotCool = (g, slot, now = Date.now()) => {
+  const u = g?.cool?.[slot];
+  return Number.isSafeInteger(u) && u > now ? u : 0;
+};
+
+function coolSlot(g, slot, now) {
+  (g.cool ||= {})[slot] = now + EQUIP_COOL.hours * 3600e3;
+}
+
+export function unequipSlot(g, slot, mercId = null, now = Date.now()) {
   if (!ALL_SLOTS.includes(slot)) return false;
   if (mercId == null) {
     if (!g?.equipped?.[slot]) return false;
     g.equipped[slot] = null;
+    coolSlot(g, slot, now);
     return true;
   }
   const m = g?.mercs?.[mercId];
@@ -223,13 +242,15 @@ export function pvpBonus(g, mercId) {
 
 export const gearPower = (b) => (b ? b.atk * GEAR_POWER.atk + b.def * GEAR_POWER.def + b.hp * GEAR_POWER.hp : 0);
 
-export function bestGearPlan(g, mercId = null) {
+export function bestGearPlan(g, mercId = null, now = Date.now()) {
   const items = g?.items || [];
+  const hero = mercId == null || mercId === 'hero';
   const worn = wearerGear(g, mercId).equipped || {};
   const score = (p) => gearPower(gearDef(p));
   const wearerOf = wornByTest(g);
   const out = [];
   for (const slot of ALL_SLOTS) {
+    if (hero && heroSlotCool(g, slot, now)) continue;
     const cur = items.find((x) => x.id === worn[slot]) || null;
     let best = null;
     for (const p of items) {

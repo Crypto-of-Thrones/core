@@ -24,10 +24,11 @@ const BOSS_RULES = {
   eventsFund: [20e6, 40e6],
   poolPct: 6,
   floorPct: 20,
-  entry: 25000,
+  entry: 2500,
   roomFee: 5000,
   potPct: 80,
   fill: 15 * 60,
+  reg: 30 * 60,
   roomMin: 5,
   guestEvery: 30,
   lone: 1,
@@ -191,6 +192,16 @@ export function unreadView({ live = false, failed = false, next = null } = {}) {
 
 export const stepsOf = (w) => Math.max(1, Math.floor((w.end - w.start) / 1000 / WORLD_BOSS.step));
 
+export const WB_REG_FROM = 1796252400000;
+
+export const regSteps = (w) => (w && w.start >= WB_REG_FROM ? Math.min(Math.round(WORLD_BOSS.reg / WORLD_BOSS.step), Math.floor(stepsOf(w) / 4)) : 0);
+
+export const regClosed = (f, w) => regSteps(w) > 0 && f.step >= regSteps(w);
+
+export const regLeftAt = (w, T) => Math.max(0, regSteps(w) * WORLD_BOSS.step - T);
+
+export const roomWaiting = (f, R, regLeft) => f.killStep == null && (regLeft > 0 || (!!f.rooms[R] && !f.rooms[R].started && !f.rooms[R].cancelled && !f.rooms[R].expired));
+
 export const stepAt = (w, now) => Math.min(stepsOf(w), Math.max(0, Math.floor((now - w.start) / 1000 / WORLD_BOSS.step)));
 
 export const SEEDS_PAGE = 1440;
@@ -240,7 +251,9 @@ export function rivalField(w) {
   const steps = stepsOf(w);
   const used = new Set();
   const lords = [];
-  for (let i = 0; i < WORLD_BOSS.rivals; i++) lords.push(rollLord(rng, used, (r) => Math.floor(r() ** 1.6 * steps * WORLD_BOSS.join)));
+  const reg = regSteps(w);
+  const span = reg > 0 ? reg : steps * WORLD_BOSS.join;
+  for (let i = 0; i < WORLD_BOSS.rivals; i++) lords.push(rollLord(rng, used, (r) => Math.floor(r() ** 1.6 * span)));
   return lords.sort((a, b) => a.at - b.at);
 }
 
@@ -304,7 +317,8 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
   const field = rivals ? rivalField(w) : [];
   const hosts = rivals ? rivalHosts(w, field) : new Map();
   const max = maxHp ?? bossHp(w);
-  const newRoom = (kind = 'public', extra = {}) => ({ alive: 0, lords: new Set(), tiers: TIERS.map(() => 0), kind, code: null, host: null, created: 0, startAt: null, started: kind === 'public', cancelled: false, expired: false, size: 0, hard: 1, pending: [], blocked: new Set(), ...extra });
+  const reg = regSteps(w);
+  const newRoom = (kind = 'public', extra = {}) => ({ alive: 0, lords: new Set(), tiers: TIERS.map(() => 0), kind, code: null, host: null, created: 0, startAt: kind === 'public' && reg ? reg : null, started: kind === 'public' && !reg, cancelled: false, expired: false, size: 0, hard: 1, pending: [], blocked: new Set(), ...extra });
   const f = {
     step: 0, hp: max, max, phase: 0, killStep: null, last: null, fees: 0,
     booked: !!book, feesBooked: 0, feeBooked: 0,
@@ -360,6 +374,7 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
     }
   };
   const enter = (name, me, heroes) => {
+    if (reg && f.step >= reg) return false;
     const room = pickRoom(heroes);
     if (room < 0) return false;
     if (room === f.rooms.length) f.rooms.push(newRoom());
@@ -392,9 +407,12 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
     return true;
   };
   const startsNow = (r) => {
+    if (r.kind === 'public') return !r.started && f.step >= reg;
     if (r.started || r.cancelled || r.expired || r.alive < WORLD_BOSS.roomMin) return false;
-    if (r.booked) return r.booked.startAt === f.step;
-    if (r.host === 'You') return room?.startAt === f.step;
+    if (f.step < reg) return false;
+    const at = (s) => (s == null ? null : Math.max(s, reg));
+    if (r.booked) return at(r.booked.startAt) === f.step;
+    if (r.host === 'You') return at(room?.startAt) === f.step;
     return r.alive >= cap || f.step >= r.startAt;
   };
   const startRooms = () => {
@@ -403,7 +421,7 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
       r.started = true;
       r.startAt = f.step;
       r.size = r.alive;
-      r.hard = 1 + WORLD_BOSS.lone * (1 - r.size / cap);
+      r.hard = r.kind === 'public' ? 1 : 1 + WORLD_BOSS.lone * (1 - r.size / cap);
       live.push(...r.pending);
       r.pending = [];
     }
@@ -563,8 +581,21 @@ export function bossHp(w) {
   const key = `${w.start}:${w.end}`;
   if (hpCache.has(key)) return hpCache.get(key);
   const steps = stepsOf(w);
-  const target = Math.max(1, Math.round(steps * WORLD_BOSS.killAt));
+  const reg = regSteps(w);
+  const target = reg + Math.max(1, Math.round((steps - reg) * WORLD_BOSS.killAt));
   let hp = createFight(w, [], Infinity, { room: null }).advance(target).total();
+  if (reg) {
+    let lo = 1;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hp) / 2;
+      const k = createFight(w, [], mid, { room: null }).advance(steps).killStep;
+      if (k != null && k <= target) lo = mid;
+      else hp = mid;
+    }
+    hp = Math.max(1, Math.floor(lo));
+    hpCache.set(key, hp);
+    return hp;
+  }
   for (let i = 0; i < 3; i++) {
     const run = createFight(w, [], hp, { room: null }).advance(steps);
     hp = run.killStep != null && run.killStep < target ? (hp * target) / run.killStep : run.dealt[target];
@@ -661,10 +692,10 @@ export function roomPower(f, i, w) {
 export function roomList(f, w) {
   const cap = WORLD_BOSS.roomCap;
   return f.rooms.map((r, i) => {
-    const filling = r.kind === 'private' && !r.started && !r.cancelled && !r.expired;
+    const filling = !r.started && !r.cancelled && !r.expired;
     return {
       i, no: i + 1, kind: r.kind, code: r.code, host: r.host, alive: r.alive, cap, min: WORLD_BOSS.roomMin,
-      open: !r.cancelled && r.alive < cap && (r.kind === 'public' || filling) && f.killStep == null,
+      open: !r.cancelled && r.alive < cap && (r.kind === 'public' ? !regClosed(f, w) : filling) && f.killStep == null,
       full: r.alive >= cap, fighting: r.started && !r.cancelled && r.alive > 0, filling, cancelled: r.cancelled, expired: r.expired,
       fillLeft: filling && r.startAt != null ? Math.max(0, (r.startAt - f.step) * WORLD_BOSS.step) : 0,
       power: roomPower(f, i, w),
@@ -725,12 +756,13 @@ export function joinBlock(rec, f, step, steps, code = '') {
   if (step >= steps || rec.stopAt != null) return t('worldboss.data.eventOver', null, 'The event is over');
   if (liveJoins(rec).length) return t('worldboss.data.alreadyIn', null, 'Your Hero is already in the event: it enters only once, and a fallen Hero stays out until the event ends');
   if (code) return f.roomBlock(code);
+  if (regSteps(rec) && step >= regSteps(rec)) return t('worldboss.data.regClosed', null, 'Registration is closed: the fight has already started.');
   return f.tryJoin(1) < 0 ? t('worldboss.data.allFull', null, 'Every room is full: a slot opens when a hero falls') : '';
 }
 
 export function openBlock(rec, f, step, steps) {
   const why = joinBlock(rec, f, step, steps, '');
-  if (why && why !== t('worldboss.data.allFull', null, 'Every room is full: a slot opens when a hero falls')) return why;
+  if (why && why !== t('worldboss.data.allFull', null, 'Every room is full: a slot opens when a hero falls') && why !== t('worldboss.data.regClosed', null, 'Registration is closed: the fight has already started.')) return why;
   if (rec.room) return t('worldboss.data.oneRoom', null, 'You can open one room per event');
   return step + fillSteps() >= steps
     ? t('worldboss.data.tooLate', { count: Math.round(WORLD_BOSS.fill / 60) }, {

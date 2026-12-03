@@ -12,8 +12,27 @@ export const horseIcon = (rarity) => `horses/horse_${rarity}_icon.png`;
 export function horseStatText(x) {
   const d = horseDef(x);
   if (!d) return '';
-  return [['atk', t('gear.stat.atk', null, 'ATK')], ['def', t('gear.stat.def', null, 'DEF')], ['spd', t('horses.stat.spd', null, 'SPD')]]
-    .filter(([k]) => d[k] > 0).map(([k, l]) => `+${d[k]} ${l}`).join(' ');
+  const stats = [['atk', t('gear.stat.atk', null, 'ATK')], ['def', t('gear.stat.def', null, 'DEF')], ['spd', t('horses.stat.spd', null, 'SPD')]]
+    .filter(([k]) => d[k] > 0).map(([k, l]) => `+${d[k]} ${l}`);
+  if (d.farm > 0) stats.push(`+${d.farm}% ${t('horses.stat.farm', null, 'Farm')}`);
+  return stats.join(' ');
+}
+
+export function horseFarmPct(r, mercId) {
+  if (mercId == null || mercId === 'hero') return 0;
+  const d = horseDef(mountOf(r, mercId));
+  return d?.farm > 0 ? d.farm : 0;
+}
+
+export const horseFarmMult = (r, mercId) => 1 + horseFarmPct(r, mercId) / 100;
+
+export function horseFarmMap(r) {
+  const out = {};
+  for (const mid of Object.keys(r?.mercs || {})) {
+    const p = horseFarmPct(r, mid);
+    if (p > 0) out[mid] = p;
+  }
+  return out;
 }
 
 export function breedFields(x) {
@@ -22,7 +41,35 @@ export function breedFields(x) {
   if (Number.isSafeInteger(x?.gen) && x.gen > 0 && x.gen <= 99) y.gen = x.gen;
   if (Number.isSafeInteger(x?.bred) && x.bred > 0 && x.bred <= 99) y.bred = x.bred;
   if (Number.isSafeInteger(x?.grown) && x.grown > 0) y.grown = x.grown;
+  if (isCoat(x?.coat)) y.coat = x.coat;
+  Object.assign(y, kinFields(x));
   return y;
+}
+
+export const isKin = (k) => typeof k === 'string' && /^[A-Za-z0-9_:-]{1,140}$/.test(k);
+
+function kinFields(x) {
+  const y = {};
+  if (isKin(x?.kin)) y.kin = x.kin;
+  if (isKin(x?.sire)) y.sire = x.sire;
+  if (isKin(x?.dam)) y.dam = x.dam;
+  const gp = Array.isArray(x?.gp) ? x.gp.filter(isKin).slice(0, 4) : [];
+  if (gp.length) y.gp = gp;
+  return y;
+}
+
+export const COATS = 4;
+
+const isCoat = (c) => Number.isSafeInteger(c) && c >= 0 && c < COATS;
+
+export const foalCoat = (u) => Math.min(COATS - 1, Math.floor(((u * 2) % 1) * COATS));
+
+export function coatOf(x) {
+  if (isCoat(x?.coat)) return x.coat;
+  if (!(Number.isSafeInteger(x?.gen) && x.gen > 0)) return -1;
+  let h = 7;
+  for (const c of String(x?.id || '')) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return h % COATS;
 }
 
 export const growing = (x, now = Date.now()) => Number.isSafeInteger(x?.grown) && now < x.grown;
@@ -56,7 +103,10 @@ export function normalizeHorses(r) {
     busy.add(p.a); busy.add(p.b);
     const q = { id: p.id, a: p.a, b: p.b, rarity: p.rarity, gen: p.gen, start: p.start, end: p.end };
     if (p.sex === 'm' || p.sex === 'f') q.sex = p.sex;
+    if (isCoat(p.coat)) q.coat = p.coat;
     if (typeof p.draw === 'string') q.draw = p.draw;
+    if (isKin(p.sire)) q.sire = p.sire;
+    if (isKin(p.dam)) q.dam = p.dam;
     pairs.push(q);
   }
   if (pairs.length || Array.isArray(r.stable)) out.stable = pairs;
@@ -71,6 +121,10 @@ export function addHorse(r, rarity, extra = null) {
   if (extra?.sex === 'm' || extra?.sex === 'f') x.sex = extra.sex;
   if (Number.isSafeInteger(extra?.gen) && extra.gen > 0) x.gen = extra.gen;
   if (Number.isSafeInteger(extra?.grown) && extra.grown > 0) x.grown = extra.grown;
+  if (isCoat(extra?.coat)) x.coat = extra.coat;
+  const kin = kinFields(extra);
+  delete kin.kin;
+  Object.assign(x, kin);
   r.items.push(x);
   return x;
 }
@@ -95,11 +149,22 @@ export function mountHorse(r, horseId, mercId = null, now = Date.now()) {
   const x = r?.items?.find((y) => y.id === horseId);
   if (!x || inStable(r, horseId)) return null;
   if (growing(x, now)) return null;
+  const toHero = mercId == null || mercId === 'hero';
+  const cur = r.items.find((y) => y.id === r.hero && y.id !== x.id);
+  if (toHero ? cur && raidScore(cur) > raidScore(x) : r.hero === x.id) coolHeroHorse(r, now);
   dismountHorse(r, horseId);
   if (mercId == null || mercId === 'hero') r.hero = x.id;
   else (r.mercs ||= {})[mercId] = x.id;
   return x;
 }
+
+const raidScore = (x) => { const d = horseDef(x); return d ? d.atk + d.def : 0; };
+
+export function coolHeroHorse(r, now = Date.now()) {
+  delete r.cool;
+}
+
+export const heroHorseCool = (r, now = Date.now()) => 0;
 
 export function dismountHorse(r, horseId) {
   if (r.hero === horseId) r.hero = null;

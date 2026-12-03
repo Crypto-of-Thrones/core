@@ -5,7 +5,9 @@ import { auditEntryHash, sha256, toHex, utf8 } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
 import { PVP } from '../web/js/data.js';
 import { spreadOf, HUNT_MULT } from '../web/js/huntsim.js';
-import { checkHour, ENGINE_V } from '../web/js/huntengine.js';
+import { checkHour, ENGINE_V, FORGIVE_REVEAL_UNTIL } from '../web/js/huntengine.js';
+import { dropItems } from '../web/js/claims.js';
+import { MAINNET } from '../web/js/buildprofile.js';
 
 export function shapeOf(x) {
   if (!x || typeof x !== 'object') throw new Error('input is not a JSON object');
@@ -14,7 +16,25 @@ export function shapeOf(x) {
   return { entry, data, refs: data.refs || {} };
 }
 
-export async function replayInput(x) {
+export function dropsCheck(refs, u) {
+  const rolls = refs.dropRolls;
+  if (rolls === undefined) return 'unchecked';
+  try {
+    if (!Array.isArray(rolls) || JSON.stringify(rolls.map((x) => x[0])) !== JSON.stringify(refs.drops)) return 'bad';
+    for (const [, kind, k, items] of rolls) {
+      if (kind === 'wave' && !u) return 'unchecked';
+      const want = kind === 'boss' && k === null ? dropItems('boss') : kind === 'wave' && Number.isSafeInteger(k) && k >= 1 ? dropItems('wave', () => u[k]) : null;
+      if (!want || JSON.stringify(want) !== JSON.stringify(items)) return 'bad';
+    }
+  } catch {
+    return 'bad';
+  }
+  return 'ok';
+}
+
+const huntCount = (kind, r) => (kind === 'away' ? 1 : 1 + (Array.isArray(r.dropRolls) ? Math.max(0, ...r.dropRolls.map((x) => (Number.isSafeInteger(x?.[2]) ? x[2] : 0))) : 0));
+
+export async function replayInput(x, o = {}) {
   const { entry, data, refs } = shapeOf(x);
   const checks = { entry: 'skip', spread: 'skip', engine: 'skip' };
   const out = { checks };
@@ -23,16 +43,27 @@ export async function replayInput(x) {
     checks.entry = (await auditEntryHash(entry.prev, entry.seq, entry.ts, entry.kind, text)) === entry.hash ? 'ok' : 'bad';
     out.entryHash = entry.hash;
   }
+  const kind = entry?.kind || data.kind || 'hunt';
+  const u = data.draw?.randomness && data.actionId ? await deriveOutcome(data.draw.randomness, data.actionId, kind, huntCount(kind, refs)) : null;
   if (refs.fixed === true) {
     checks.spread = refs.mult === HUNT_MULT ? 'ok' : 'bad';
     if (data.draw?.round) out.round = data.draw.round;
-  } else if (data.draw?.randomness && data.actionId) {
-    const [u0] = await deriveOutcome(data.draw.randomness, data.actionId, entry?.kind || data.kind || 'hunt', 1);
-    checks.spread = spreadOf(u0) === refs.mult ? 'ok' : 'bad';
+  } else if (u) {
+    checks.spread = spreadOf(u[0]) === refs.mult ? 'ok' : 'bad';
     out.round = data.draw.round;
   }
+  if (refs.dropRolls !== undefined || (Array.isArray(refs.drops) && refs.drops.length)) checks.drops = dropsCheck(refs, u);
+  if (Array.isArray(refs.fight) && refs.fight.length) checks.fight = 'unchecked';
+  if (u && (refs.fixed !== true || (Array.isArray(refs.dropRolls) && refs.dropRolls.some((x) => x?.[1] === 'wave')))) checks.beacon = 'unchecked';
+  if (o.mainnet) {
+    const legs = refs.engine?.legs || [];
+    const unit = (v) => Number.isFinite(v) && v > 0 && v <= 1;
+    checks.mainnet = refs.fixed === true && !legs.some((l) => l?.farmDays === undefined || (l?.castle >= 0 && l.castleBonus === undefined) || !(l?.realm && unit(l.realm.emission) && unit(l.realm.index)))
+      && !(refs.live && refs.live.floor !== HUNT_MULT) ? 'ok' : 'bad';
+  }
+  if (refs.forgiven !== undefined && refs.forgivenWhy !== 'liveAhead') checks.forgiven = !entry ? 'unchecked' : Number.isFinite(entry.ts) && entry.ts < FORGIVE_REVEAL_UNTIL ? 'ok' : 'bad';
   if (refs.engine) {
-    const r = checkHour(refs, PVP.share);
+    const r = checkHour(refs, PVP.share, data.actionId ?? null);
     checks.engine = r.ok ? 'ok' : 'bad';
     if (!r.ok) out.why = r.why;
     if (r.replay) out.replay = r.replay;
@@ -42,27 +73,30 @@ export async function replayInput(x) {
     out.why = `no engine input (refs.engine, engine v${ENGINE_V}): an hour paid before the engine was published, or not a hunt reveal`;
   }
   Object.assign(out, { from: refs.from, to: refs.to, gross: refs.gross, mult: refs.mult, earned: refs.earned, war: refs.war, chest: refs.chest, kills: refs.kills, fieldSec: refs.fieldSec });
-  out.ok = checks.engine === 'ok' && checks.entry !== 'bad' && checks.spread !== 'bad';
+  out.failed = checks.engine !== 'ok' || Object.values(checks).includes('bad');
+  out.unchecked = out.failed ? [] : Object.keys(checks).filter((k) => k !== 'entry' && checks[k] !== 'ok');
+  out.ok = !out.failed && !out.unchecked.length;
   return out;
 }
 
-async function main(argv) {
+export async function main(argv, deps = {}) {
+  const log = deps.out || ((s) => console.log(s));
   const file = argv.find((a) => !a.startsWith('--'));
   if (!file) {
-    console.error('usage: node tools/replay-hunt.mjs <input.json> [--json]');
+    console.error('usage: node tools/replay-hunt.mjs <input.json> [--mainnet] [--json]');
     return 2;
   }
-  const out = await replayInput(JSON.parse(fs.readFileSync(file, 'utf8')));
-  if (argv.includes('--json')) console.log(JSON.stringify(out, null, 2));
+  const out = await replayInput(JSON.parse(fs.readFileSync(file, 'utf8')), { mainnet: MAINNET || argv.includes('--mainnet') });
+  if (argv.includes('--json')) log(JSON.stringify(out, null, 2));
   else {
-    console.log(`hour ${new Date(out.from).toISOString()} to ${new Date(out.to).toISOString()}, ${out.legs || 0} leg(s)`);
-    console.log(`checks: entry ${out.checks.entry}, spread ${out.checks.spread}, engine ${out.checks.engine}`);
-    if (out.replay) console.log(`replay: gross ${out.replay.gross} (recorded ${out.gross}), kills ${Math.round(out.replay.kills)}, field ${Math.round(out.replay.fieldSec)} s`);
-    console.log(`payout: earned ${out.earned} milli, war ${out.war}, chest ${out.chest}, spread ${out.mult}`);
-    if (out.inputHash) console.log(`engine input sha256 ${out.inputHash}`);
-    console.log(out.ok ? 'OK' : `FAILED${out.why ? `: ${out.why}` : ''}`);
+    log(`hour ${new Date(out.from).toISOString()} to ${new Date(out.to).toISOString()}, ${out.legs || 0} leg(s)`);
+    log(`checks: ${Object.entries(out.checks).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    if (out.replay) log(`replay: gross ${out.replay.gross} (recorded ${out.gross}), kills ${Math.round(out.replay.kills)}, field ${Math.round(out.replay.fieldSec)} s`);
+    log(`payout: earned ${out.earned} milli, war ${out.war}, chest ${out.chest}, spread ${out.mult}`);
+    if (out.inputHash) log(`engine input sha256 ${out.inputHash}`);
+    log(out.ok ? 'OK' : out.failed ? `FAILED${out.why ? `: ${out.why}` : ''}` : `ENGINE OK (${out.unchecked.join(', ')} not checked): not a full replay (exit code 3)`);
   }
-  return out.ok ? 0 : 1;
+  return out.ok ? 0 : out.failed ? 1 : 3;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = await main(process.argv.slice(2));

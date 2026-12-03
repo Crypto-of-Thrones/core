@@ -6,6 +6,63 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-12-03
+
+### Changed
+
+- `web/js/ledgerverify.js`: the Merkle step refuses an entry dated more than 10 minutes before the
+  hour whose epoch sealed it (`merkle: ts`, from epoch 498486); a speed-up's rebind must name a
+  round of its own time (at least `actionRound(ts)`, at most 60 seconds after it); a Vigil prize
+  from 2026-11-21 must draw the round of its fight's scheduled start (`fightsOfDay`).
+
+- `tools/verify/verify.mjs`: every anchor is required in every mode, including `--file`. A run
+  where an entry's anchor was not read on chain (`skip` or `unchecked`), or where no anchor was
+  read at all (every hour still `pending`), prints a `NOT VERIFIED` line (`anchorSkip`) and exits 3.
+  A new account reads `NOT VERIFIED` until its first hour is anchored, about 2 hours.
+- `web/js/ledgerverify.js` `checkAnchor`: a Memo anchor (devnet beta) is held to the game's
+  anchoring key (`--anchor-key`, else the build profile's `MEMO_ANCHOR_KEY`). Signed by another
+  key it reads `bad`; with no key to compare it reads `unchecked` (exit 3), never `ok`.
+- `tools/verify/verify.mjs`: with `--mainnet`, a `HIDDEN` entry that moves value prints a
+  `NOT VERIFIED` line (`hiddenValue`) and exits 3.
+- The public proof route serves the leaf's `seqFrom`, `seqTo` and `headHash` again (never the
+  account id), so a run with `--acct` checks the Merkle step and the anchor. An entry with a
+  redacted entry between it and its leaf head reads `unbound` (not `ok`, no anchor read, exit 3).
+
+### Added
+
+- `GET /api/ledger/realm/proof/<seq>`: the Merkle inclusion proof of a realm log entry in its
+  epoch.
+- Anchor time check: from epoch 498735, a `settle_epoch` anchor whose `blockTime` is more than
+  10 minutes past `anchorDue` fails as `bad`, and an anchor transaction with no `blockTime` fails.
+- `tools/verify/verify.mjs --context` also reads the realm log's Fight Hour commitment of a day and
+  its Merkle proof, so a hunt hour with a Fight Hour window can replay.
+
+### Fixed
+
+- External report: a Fight Hour window is held to the realm log's commitment of its day through
+  that entry's Merkle proof (`GET /api/ledger/realm/proof/<seq>`): its epoch must close before the
+  day's round and be anchored on chain, never through the entry's own `ts` alone. A later epoch, a
+  broken proof or a bad anchor fails (`rule`); no proof or no anchor read leaves the hour `sig`.
+- External report: a Lottery draw fails (`rule`) when the sealed list does not hold the verifying
+  lord with exactly the tickets his entry records, and a Vigil prize when the list's row for his
+  champion differs from his own `start` entry. The other lords' rows are proven by their own
+  ledgers only.
+- External report: an achievement Claim all fails (`rule`) when it lists one ladder tier more than
+  once, lists a held tier twice, or releases an owed tier twice or together with its own claim; a
+  pass Claim all fails (`rule`) when it lists one reward twice. An achievement entry that claims a
+  tier, or releases an owed tier, that an earlier entry of the account already did fails (`bound`).
+- External reports: the VERIFIER-HARDENING-2 rules (VH2-01 to VH2-48) and CLI checks (C1 to C12,
+  H1 to H4), and the review batches VERIFIER-BATCH-A, B, C1, D, E, F, G and VERIFIER-RECORD-BIND,
+  listed one by one in the release notes. Each was checked against the public ledgers of both
+  networks and refuses no honest entry.
+
+### Security policy
+
+- `SECURITY.md`: response times aligned with the public security policy, and the bounty target is
+  the live build at the time of the report.
+
+Release notes: [docs/releases/v0.1.10.md](docs/releases/v0.1.10.md).
+
 ## [0.1.9] - 2026-11-28
 
 ### Fixed

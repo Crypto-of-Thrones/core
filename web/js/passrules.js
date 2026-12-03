@@ -24,6 +24,34 @@ export const TRACKS = ['paid', 'free'];
 
 export const MISSIONS = PASS.missions.map((m) => m.key);
 
+export const ROTATING = PASS.rotating.map((m) => m.key);
+
+export const MISSION_DEFS = Object.freeze(Object.fromEntries([...PASS.missions, ...PASS.rotating].map((m) => [m.key, m])));
+
+export const missionGoal = (key) => MISSION_DEFS[key]?.goal ?? 1;
+
+export const rotationSeed = (day) => (Math.imul(day + 1, 0x9e3779b1) ^ 0x9a55c0de) >>> 0;
+
+export function rotationOf(day) {
+  let a = rotationSeed(day);
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let x = a;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  const bag = [...ROTATING];
+  const n = Math.min(PASS.rotatingPerDay, bag.length);
+  for (let i = 0; i < n; i++) {
+    const j = i + Math.floor(next() * (bag.length - i));
+    [bag[i], bag[j]] = [bag[j], bag[i]];
+  }
+  return bag.slice(0, n);
+}
+
+export const dayMissions = (day) => [...MISSIONS, ...rotationOf(day)];
+
 export const seasonOf = (now) => Math.max(1, Math.floor((now - PASS.start) / (PASS.days * DAY)) + 1);
 
 export const seasonEnd = (season) => PASS.start + season * PASS.days * DAY;
@@ -37,11 +65,13 @@ export function passHeld(st, now) {
   return Array.isArray(st?.passPrepaid) && st.passPrepaid.includes(season);
 }
 
-const noneDone = () => Object.fromEntries(MISSIONS.map((k) => [k, false]));
+const noneDone = () => Object.fromEntries([...MISSIONS, ...ROTATING].map((k) => [k, false]));
 
-export const doneCount = (rec) => MISSIONS.filter((k) => rec.done[k]).length;
+export const doneCount = (rec) => dayMissions(rec.day).filter((k) => rec.done[k]).length;
 
-export const allDone = (rec) => doneCount(rec) === MISSIONS.length;
+export const dayPoints = (rec) => dayMissions(rec.day).reduce((s, k) => s + (rec.done[k] ? MISSION_DEFS[k].pts : 0), 0);
+
+export const allDone = (rec) => dayPoints(rec) >= PASS.dayPoints;
 
 export const freshPass = (now = Date.now()) => ({ season: seasonOf(now), day: dayOf(now), done: noneDone(), owned: false, level: 0, earnedDay: -1, days: 0, freeDay: -1, claimed: { paid: [], free: [] }, plan: null });
 
@@ -51,7 +81,7 @@ export function normalizePass(p, now = Date.now()) {
   const int = (v, d) => (Number.isInteger(v) ? v : d);
   out.season = Math.max(1, int(p.season, out.season));
   out.day = int(p.day, out.day);
-  for (const k of MISSIONS) out.done[k] = p.done?.[k] === true;
+  for (const k of [...MISSIONS, ...ROTATING]) out.done[k] = p.done?.[k] === true;
   out.owned = p.owned === true;
   out.level = Math.max(0, Math.min(PASS.levels, int(p.level, 0)));
   out.earnedDay = int(p.earnedDay, -1);
@@ -97,7 +127,7 @@ export function syncPass(rec, now = Date.now()) {
 
 export function markMission(rec, key, now = Date.now()) {
   const synced = syncPass(rec, now);
-  if (!MISSIONS.includes(key) || rec.done[key]) return synced;
+  if (!dayMissions(rec.day).includes(key) || rec.done[key]) return synced;
   rec.done[key] = true;
   syncPass(rec, now);
   return true;

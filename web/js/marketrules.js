@@ -1,4 +1,8 @@
-import { HEROES, CASTLES, MARKET, heroValue, heroListFloor } from './data.js';
+import { HEROES, CASTLES, MARKET, JEWEL_SLOTS, heroValue, heroListFloor } from './data.js';
+
+const gearFloorOf = (l) => (l.kind === 'gear' && !JEWEL_SLOTS[l.item?.slot] ? MARKET.gearFloor[l.item?.rarity] || 0 : 0);
+
+const FLAT_FLOOR = new Set(['epic', 'legendary', 'mythic']);
 
 export const roundTo = (n, step) => Math.max(step, Math.round(n / step) * step);
 
@@ -23,14 +27,16 @@ export const valueOf = (l) => (l.kind === 'hero' ? heroMarket(l.hero.key, l.hero
   : l.kind === 'squire' ? MARKET.squireFloor
   : l.kind === 'horse' ? MARKET.horseBase[l.horse.rarity]
   : l.kind === 'gem' ? MARKET.gemBase[l.gem.key] * l.gem.n : CASTLES[l.tier].price);
-export const floorOf = (l) => (l.kind === 'hero' ? heroListFloor(HEROES[l.hero.key].rarity, l.hero) : l.kind === 'squire' ? MARKET.squireFloor : 0);
+export const floorOf = (l) => (l.kind === 'hero' ? heroListFloor(HEROES[l.hero.key].rarity, l.hero) : l.kind === 'squire' ? MARKET.squireFloor : gearFloorOf(l));
 export function priceRange(value, floor = 0) {
   const lo = Math.max(roundTo(value * MARKET.minPrice, 100), floor);
   return [lo, Math.max(lo, roundTo(value * MARKET.maxPrice, 100))];
 }
 export const rangeOf = (l) => (l.kind === 'horse'
   ? [MARKET.horseFloor, priceRange(valueOf(l))[1]]
+  : l.kind === 'hero' && FLAT_FLOOR.has(HEROES[l.hero.key].rarity) ? [floorOf(l), Math.max(floorOf(l), priceRange(valueOf(l))[1])]
   : l.kind === 'squire' ? [MARKET.squireFloor, MARKET.squireTop]
+  : gearFloorOf(l) ? [gearFloorOf(l), Math.max(gearFloorOf(l), priceRange(valueOf(l))[1])]
   : priceRange(valueOf(l), floorOf(l)));
 
 export const priceOk = (l, price) => {

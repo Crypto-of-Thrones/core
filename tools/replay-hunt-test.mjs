@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEROES, PVP, CASTLES, FARM } from '../web/js/data.js';
+import { HEROES, PVP, CASTLES, FARM, FARM_ROI } from '../web/js/data.js';
 import { maxEnergyOf } from '../web/js/hunt.js';
 import { maxShieldOf } from '../web/js/data.js';
 import { spreadOf, LIVE_FLOOR, HUNT_MULT } from '../web/js/huntsim.js';
 import { auditEntryHash, GENESIS } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
 import { REALM_LIVE } from '../web/js/realmlive.js';
-import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS } from '../web/js/huntengine.js';
+import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM } from '../web/js/huntengine.js';
 import { replayInput } from './replay-hunt.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -48,7 +48,7 @@ function hours(legacy = false) {
   return h;
 }
 function hoursNow(oldSquire = false) {
-  const leg = (...a) => { const x = legInput(...a); delete x.hungerHunt; if (oldSquire) delete x.squireRest; return x; };
+  const leg = (...a) => { const x = legInput(...a); delete x.hungerHunt; delete x.castleRarity; delete x.shieldFarm; if (oldSquire) delete x.squireRest; return x; };
   const one = { v: ENGINE_V, legs: [leg(roster(), T0, T0 + HOUR, { live: true, ...RULES })] };
   const live = roster();
   const legA = leg(live, T0, T0 + 25 * 60e3, { live: true, ...RULES });
@@ -96,6 +96,40 @@ await test('hours recorded before squireRest replay on the earlier Squire rule',
   };
   for (const k of Object.keys(GOLDEN.preSquireRestHours)) assert.deepEqual(got[k], GOLDEN.preSquireRestHours[k], `pre-squireRest golden hour ${k}`);
   assert.equal(hoursNow().one.legs[0].squireRest, true);
+});
+
+await test('CRY-866 castleRarity: recorded on every new leg, replays the same way twice, older legs keep the golden pay', () => {
+  const fed = (x) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: T0 + 2 * HOUR })) });
+  const rec = fed(legInput(roster(), T0 - 6 * HOUR, T0, { live: false, ...RULES }));
+  assert.equal(rec.castleRarity, true, 'recorded');
+  const a = replayHour({ v: ENGINE_V, legs: [rec] });
+  assert.ok(a.gross > 0);
+  assert.deepEqual(replayHour({ v: ENGINE_V, legs: [JSON.parse(JSON.stringify(rec))] }), a, 'deterministic replay');
+});
+
+await test('CRY-1041 castleFarm: recorded only with a Squire on the farm per day focus, replays the same way twice', () => {
+  const fed = (x) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: T0 + 2 * HOUR })) });
+  const rec = fed(legInput(roster(), T0 - 6 * HOUR, T0, { live: false, ...RULES, squireFarm: true }));
+  assert.equal(rec.castleFarm, true, 'recorded with the farm focus');
+  assert.equal(legInput(roster(), T0 - 6 * HOUR, T0, { live: false, ...RULES }).castleFarm, undefined, 'not on the rarity focus');
+  assert.equal(legInput(roster(), T0 - 6 * HOUR, T0, { live: false, ...RULES, squire: false, squireFarm: true }).castleFarm, undefined, 'not without a Squire');
+  const a = replayHour({ v: ENGINE_V, legs: [rec] });
+  assert.ok(a.gross > 0);
+  assert.deepEqual(replayHour({ v: ENGINE_V, legs: [JSON.parse(JSON.stringify(rec))] }), a, 'deterministic replay');
+});
+
+await test('CRY-970 shieldFarm: a shield under half farms less on new legs, older legs keep the whole farm', () => {
+  const fed = (x) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: T0 + 2 * HOUR })) });
+  const rec = fed(legInput(roster(), T0 - 6 * HOUR, T0, { live: false, ...RULES }));
+  assert.equal(rec.shieldFarm, true, 'recorded');
+  const full = (r) => ({ ...r, heroes: r.heroes.map((h) => ({ ...h, shield: maxShieldOf(h) })) });
+  const worn = (r) => ({ ...r, heroes: r.heroes.map((h) => ({ ...h, shield: maxShieldOf(h) * 0.25 })) });
+  const old = (r) => { const x = { ...r }; delete x.shieldFarm; return x; };
+  const pay = (r) => replayHour({ v: ENGINE_V, legs: [r] }).gross;
+  assert.equal(pay(full(rec)), pay(old(full(rec))), 'a full shield farms whole');
+  assert.ok(pay(worn(rec)) < pay(old(worn(rec))) * 0.8, 'a 25% shield farms less');
+  assert.ok(pay(worn(rec)) > pay(old(worn(rec))) * 0.6, 'but not under 60% here (Recruits farm whole)');
+  assert.deepEqual(replayHour({ v: ENGINE_V, legs: [JSON.parse(JSON.stringify(worn(rec)))] }), replayHour({ v: ENGINE_V, legs: [worn(rec)] }), 'deterministic replay');
 });
 
 await test('hours recorded before castleBonus replay on the castle table they were paid with', async () => {
@@ -202,10 +236,17 @@ await test('a leg replays only on a castle bonus and FARM.days table the game pa
 await test('the return cut stays 0 <= roiVault <= roiCut <= earned', () => {
   const h = hours();
   const good = refsOf(h.one, replayHour(h.one), HUNT_MULT, { fixed: true });
-  const cut = Math.floor(good.chest / 10);
-  const vault = Math.floor(cut / 2);
+  const cut = huntCutOf(good.earned - good.war, 10);
+  const vault = huntCutOf(cut, FARM_ROI.vaultPct);
+  assert.ok(cut > 0 && vault > 0);
   const withCut = { ...good, chest: good.chest - cut, roiCut: cut, roiPct: 10, roiVault: vault };
   assert.equal(checkHour(withCut, PVP.share).ok, true);
+  const tiny = { ...good, chest: good.chest - 10, roiCut: 10, roiPct: 10, roiVault: 10 };
+  const capped = { ...withCut, roiPct: FARM_ROI.capPct + 1, roiCut: huntCutOf(good.earned - good.war, FARM_ROI.capPct + 1), chest: good.chest - huntCutOf(good.earned - good.war, FARM_ROI.capPct + 1) };
+  const noPct = { ...withCut, roiPct: undefined };
+  const offVault = { ...withCut, roiVault: vault - 10 };
+  const pctOnly = { ...good, roiPct: 10 };
+  for (const [name, r] of [['tiny', tiny], ['capped', capped], ['noPct', noPct], ['offVault', offVault], ['pctOnly', pctOnly]]) assert.equal(checkHour(r, PVP.share).why, 'roi', name);
   const negCut = { ...good, chest: good.chest + 500, roiCut: -500 };
   const bigVault = { ...withCut, roiVault: cut + 1 };
   const negVault = { ...withCut, roiVault: -1 };
@@ -238,8 +279,8 @@ await test('the engine input is the server\'s shape (legs in order inside the ho
 function liveCredits(gross, floor) {
   const g1 = gross / 3;
   const g2 = (gross * 2) / 3;
-  const c1 = { prev: 0, gross: g1, floor, earned: liveEarned(g1, floor), war: liveWar(liveEarned(g1, floor), PVP.share) };
-  const c2 = { prev: g1, gross: g2, floor, earned: liveEarned(g2, floor) - liveEarned(g1, floor), war: liveWar(liveEarned(g2, floor), PVP.share) - liveWar(liveEarned(g1, floor), PVP.share) };
+  const c1 = { prev: 0, gross: g1, floor, at: T0 + HOUR / 3, earned: liveEarned(g1, floor), war: liveWar(liveEarned(g1, floor), PVP.share) };
+  const c2 = { prev: g1, gross: g2, floor, at: T0 + (2 * HOUR) / 3, earned:liveEarned(g2, floor) - liveEarned(g1, floor), war: liveWar(liveEarned(g2, floor), PVP.share) - liveWar(liveEarned(g1, floor), PVP.share) };
   for (const c of [c1, c2]) c.chest = c.earned - c.war;
   return [c1, c2];
 }
@@ -281,6 +322,39 @@ await test('the live credits and reveals of builds 440 and 441 (drawn spread, li
   assert.equal(checkHour(rest, PVP.share).ok, true);
   assert.equal(checkHour({ ...rest, live: { ...rest.live, floor: HUNT_MULT } }, PVP.share).why, 'live');
   assert.ok(liveEarned(good.gross, LIVE_FLOOR) <= Math.floor(good.gross * spreadOf(0) * 1000));
+  const late = LIVE_FLOOR_UNTIL + HOUR;
+  assert.equal(checkLive({ ...c1, at: LIVE_FLOOR_UNTIL }, PVP.share), true);
+  assert.equal(checkLive({ ...c1, at: late }, PVP.share), false);
+  assert.equal(checkLive({ ...c1, at: undefined }, PVP.share), false);
+  assert.equal(checkHour({ ...rest, to: LIVE_FLOOR_UNTIL }, PVP.share).ok, true);
+  assert.equal(checkHour({ ...rest, to: late }, PVP.share).why, 'live');
+});
+
+await test('VERIFIER-BATCH-D (D-H3): the CLI holds a forgiven part to its entry\'s time, and D-H1 to hungerHunt', async () => {
+  const h = hours();
+  const good = refsOf(h.one, replayHour(h.one), HUNT_MULT, { fixed: true });
+  const liveE = good.earned + 1;
+  const live = { gross: (liveE + 0.5) / 1000, earned: liveE, war: liveWar(liveE, PVP.share), floor: HUNT_MULT };
+  const warRaw = Math.round(good.earned * PVP.share) - live.war;
+  const war = Math.max(0, warRaw);
+  const chestRaw = good.earned - liveE - war;
+  const refs = { ...good, live, war, chest: Math.max(0, chestRaw), forgiven: { chest: Math.max(0, chestRaw) - chestRaw, war: war - warRaw } };
+  assert.equal(checkHour(refs, PVP.share).ok, true);
+  const entryAt = async (ts) => {
+    const text = JSON.stringify({ v: 2, actionId: 'forgiven-hour', stage: 'reveal', refs });
+    const e = { seq: 1, ts, kind: 'hunt', data: text, prev: GENESIS };
+    e.hash = await auditEntryHash(e.prev, e.seq, e.ts, e.kind, text);
+    return e;
+  };
+  assert.equal((await replayInput(refs)).checks.forgiven, 'unchecked');
+  assert.equal((await replayInput(await entryAt(FORGIVE_REVEAL_UNTIL - 1))).checks.forgiven, 'ok');
+  const lateEntry = await replayInput(await entryAt(FORGIVE_REVEAL_UNTIL));
+  assert.deepEqual([lateEntry.checks.forgiven, lateEntry.failed], ['bad', true]);
+  const leg = { ...h.one.legs[0], from: HUNGER_HUNT_FROM, to: HUNGER_HUNT_FROM + HOUR, hunger: true };
+  const hourOf = (l) => ({ ...good, from: l.from, to: l.to, engine: { v: ENGINE_V, legs: [l] } });
+  assert.equal(checkHour(hourOf(leg), PVP.share).why, 'hunger');
+  assert.notEqual(checkHour(hourOf({ ...leg, hungerHunt: true }), PVP.share).why, 'hunger');
+  assert.notEqual(checkHour(hourOf({ ...leg, from: HUNGER_HUNT_FROM - HOUR, to: HUNGER_HUNT_FROM }), PVP.share).why, 'hunger');
 });
 
 await test('replay-hunt CLI checks a whole ledger entry: hash, spread and engine', async () => {
@@ -293,8 +367,8 @@ await test('replay-hunt CLI checks a whole ledger entry: hash, spread and engine
   const entry = { seq: 1, ts: T0 + HOUR + 5000, kind: 'hunt', data: text, prev: GENESIS };
   entry.hash = await auditEntryHash(entry.prev, entry.seq, entry.ts, entry.kind, text);
   const ok = await replayInput(entry);
-  assert.equal(ok.ok, true, JSON.stringify(ok.checks));
-  assert.deepEqual(ok.checks, { entry: 'ok', spread: 'ok', engine: 'ok' });
+  assert.deepEqual([ok.ok, ok.failed], [false, false], JSON.stringify(ok.checks));
+  assert.deepEqual(ok.checks, { entry: 'ok', spread: 'ok', engine: 'ok', beacon: 'unchecked' });
   assert.equal(ok.inputHash, GOLDEN.inputHash.one);
   assert.equal((await replayInput(data.refs)).checks.engine, 'ok');
   assert.equal((await replayInput({ ...entry, hash: '0'.repeat(64) })).ok, false);
@@ -340,6 +414,113 @@ await test('a leg counts the mercenaries the Squire sends, without changing the 
   assert.equal(off.sent, undefined, 'no Squire, nothing sent');
   const input = legInput(bench(), T0, T0 + 10 * 60e3, { live: true, squire: true });
   assert.equal(runLeg(input).earned, on.earned);
+});
+
+
+async function revealEntry(refs, { draw = true, actionId = 'golden-hour-1' } = {}) {
+  const data = { v: 2, actionId, stage: 'reveal', ...(draw ? { draw: { round: 123, chain: 'test', randomness: 'ab'.repeat(32) } } : {}), refs };
+  const text = JSON.stringify(data);
+  const entry = { seq: 1, ts: T0 + HOUR + 5000, kind: 'hunt', data: text, prev: GENESIS };
+  entry.hash = await auditEntryHash(entry.prev, entry.seq, entry.ts, entry.kind, text);
+  return entry;
+}
+
+async function cli(input, flags = []) {
+  const os = await import('node:os');
+  const { main } = await import('./replay-hunt.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cot-replay-hunt-'));
+  try {
+    const file = path.join(dir, 'hour.json');
+    fs.writeFileSync(file, JSON.stringify(input));
+    const lines = [];
+    const code = await main([file, ...flags], { out: (s) => lines.push(s) });
+    return { code, text: lines.join('\n') };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+await test('VH2-H1: an hour whose spread was not checked (no draw, no fixed factor) is never OK', async () => {
+  const h = hours();
+  const five = refsOf(h.one, replayHour(h.one), 5);
+  const r = await replayInput(five);
+  assert.deepEqual([r.checks.engine, r.checks.spread, r.ok, r.failed], ['ok', 'skip', false, false]);
+  const c = await cli(five);
+  assert.equal(c.code, 3, c.text);
+  assert.match(c.text, /^ENGINE OK \(spread not checked\)/m);
+  const [u0] = await deriveOutcome('ab'.repeat(32), 'golden-hour-1', 'hunt', 1);
+  assert.equal((await cli(await revealEntry(refsOf(h.one, replayHour(h.one), spreadOf(u0))))).code, 3);
+  const fixed = await cli(refsOf(h.one, replayHour(h.one), HUNT_MULT, { fixed: true }));
+  assert.equal(fixed.code, 0, fixed.text);
+  assert.match(fixed.text, /^OK$/m);
+});
+
+await test('VH2-H2: a Fight Hour row is not checked here, so the hour is not OK', async () => {
+  const h = hours();
+  const fight = fightBonus(FIGHT, {}, false).fight;
+  const refs = refsOf(h.two, replayHour(h.two, fight), HUNT_MULT, { fixed: true, fight });
+  assert.equal(checkHour(refs, PVP.share).ok, true);
+  const r = await replayInput(refs);
+  assert.deepEqual([r.checks.fight, r.ok, r.failed], ['unchecked', false, false]);
+  assert.equal((await cli(refs)).code, 3);
+});
+
+await test('VH2-H3: the map drops are rolled again from their uniforms; drops with no rolls are not checked', async () => {
+  const { dropItems } = await import('../web/js/claims.js');
+  const h = hours();
+  const base = refsOf(h.one, replayHour(h.one), HUNT_MULT, { fixed: true });
+  const [, u1] = await deriveOutcome('ab'.repeat(32), 'golden-hour-1', 'hunt', 2);
+  const honest = { ...base, drops: ['drop-1'], dropRolls: [['drop-1', 'wave', 1, dropItems('wave', () => u1)]] };
+  let r = await replayInput(await revealEntry(honest));
+  assert.deepEqual([r.checks.drops, r.checks.beacon, r.ok, r.failed], ['ok', 'unchecked', false, false], JSON.stringify(r.checks));
+  const fat = { ...base, drops: ['drop-1'], dropRolls: [['drop-1', 'wave', 1, [{ kind: 'xp', n: 999 }]]] };
+  r = await replayInput(await revealEntry(fat));
+  assert.deepEqual([r.checks.drops, r.ok, r.failed], ['bad', false, true]);
+  assert.equal((await cli(await revealEntry(fat))).code, 1);
+  assert.equal((await replayInput(await revealEntry({ ...honest, drops: ['drop-2'] }))).checks.drops, 'bad');
+  r = await replayInput(await revealEntry({ ...base, drops: ['drop-1'] }));
+  assert.deepEqual([r.checks.drops, r.ok, r.failed], ['unchecked', false, false]);
+  assert.equal((await replayInput(await revealEntry(honest, { draw: false }))).checks.drops, 'unchecked');
+  const boss = { ...base, drops: ['b'], dropRolls: [['b', 'boss', null, dropItems('boss')]] };
+  assert.equal((await replayInput(await revealEntry(boss, { draw: false }))).ok, true);
+});
+
+await test('VH2-H4: --mainnet holds the hour to the fixed factor and the recorded castle bonus and farm days', async () => {
+  const h = hours();
+  const good = refsOf(h.one, replayHour(h.one), HUNT_MULT, { fixed: true });
+  for (const field of ['farmDays', 'castleBonus']) {
+    const old = structuredClone(h.one);
+    delete old.legs[0][field];
+    const refs = refsOf(old, replayHour(old), HUNT_MULT, { fixed: true });
+    assert.deepEqual([(await replayInput(refs)).ok, (await replayInput(refs, { mainnet: true })).ok], [true, false], field);
+    assert.equal((await cli(refs)).code, 0, field);
+    const r = await cli(refs, ['--mainnet']);
+    assert.equal(r.code, 1, `${field}: ${r.text}`);
+    assert.match(r.text, /mainnet bad/);
+  }
+  const [u0] = await deriveOutcome('ab'.repeat(32), 'golden-hour-1', 'hunt', 1);
+  const drawn = await revealEntry(refsOf(h.one, replayHour(h.one), spreadOf(u0)));
+  assert.equal((await cli(drawn)).code, 3);
+  assert.equal((await cli(drawn, ['--mainnet'])).code, 1);
+  assert.equal((await cli(good, ['--mainnet'])).code, 0);
+});
+
+await test('C5: an hour whose checks read the drand randomness lists the beacon as unchecked and exits 3', async () => {
+  const { dropItems } = await import('../web/js/claims.js');
+  const h = hours();
+  const [u0, u1] = await deriveOutcome('ab'.repeat(32), 'golden-hour-1', 'hunt', 2);
+  const drawn = await revealEntry(refsOf(h.one, replayHour(h.one), spreadOf(u0)));
+  let r = await replayInput(drawn);
+  assert.deepEqual([r.checks.spread, r.checks.beacon, r.unchecked.includes('beacon'), r.ok], ['ok', 'unchecked', true, false]);
+  const c = await cli(drawn);
+  assert.equal(c.code, 3, c.text);
+  assert.match(c.text, /beacon not checked/);
+  const base = refsOf(h.one, replayHour(h.one), HUNT_MULT, { fixed: true });
+  r = await replayInput(await revealEntry({ ...base, drops: ['drop-1'], dropRolls: [['drop-1', 'wave', 1, dropItems('wave', () => u1)]] }));
+  assert.deepEqual([r.checks.beacon, r.ok], ['unchecked', false]);
+  r = await replayInput(await revealEntry(base));
+  assert.deepEqual([r.checks.beacon, r.ok], [undefined, true]);
+  assert.equal((await cli(await revealEntry(base))).code, 0);
 });
 
 console.log(`${n} replay-hunt tests passed`);

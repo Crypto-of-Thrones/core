@@ -7,7 +7,7 @@ const ups = (u) => u / TICK_HZ;
 
 export const DESCENT = Object.freeze({
   floors: 100,
-  protoFloors: 20,
+  protoFloors: 100,
   bossEvery: 10,
   halfW: 340,
   halfD: 254,
@@ -128,10 +128,11 @@ export function rand(s) {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
 
-export const HERO = Object.freeze({ style: 'melee', hp: 100, atk: Object.freeze([4, 0.5]), speed: 160, accel: 0.3, glide: 0.14, stop: 0.05, cd: 0.66 });
+export const HERO = Object.freeze({ style: 'melee', hp: 100, atk: Object.freeze([4, 0.5]), base: Object.freeze({ atk: 14, def: 20 }), speed: 160, accel: 0.3, glide: 0.14, stop: 0.05, cd: 0.66 });
 
-export function heroStats(hero) {
+export function heroStats(hero, base = HERO.base) {
   if (!hero || typeof hero.key !== 'string' || !['atk', 'def', 'hp'].every((k) => Number.isFinite(hero[k]))) throw new Error('descent: bad hero');
+  if (!base || !Number.isFinite(base.atk) || !Number.isFinite(base.def)) throw new Error('descent: bad base');
   const style = HERO.style;
   const p = STYLES[style];
   const maxHp = HERO.hp;
@@ -140,8 +141,8 @@ export function heroStats(hero) {
     style,
     maxHp,
     hp: maxHp,
-    atk: Math.max(1, Math.round((HERO.atk[0] + Math.max(0, hero.atk) * HERO.atk[1]) * p.atk)),
-    def: Math.max(0, Math.round(hero.def)),
+    atk: Math.max(1, Math.round((HERO.atk[0] + Math.max(0, base.atk) * HERO.atk[1]) * p.atk)),
+    def: Math.max(0, Math.round(base.def)),
     speed: ups(HERO.speed),
     vx: 0,
     vy: 0,
@@ -201,18 +202,19 @@ function startFloor(s, flow = false) {
   s.phase = 'fight';
 }
 
-export function newRun({ seed, hero, floors = DESCENT.protoFloors, floor = 1 }) {
+export function newRun({ seed, hero, floors = DESCENT.protoFloors, floor = 1, base = HERO.base }) {
   const s = {
-    v: 11,
+    v: 12,
     seed: String(seed),
     r: seedOf(seed),
     floors,
     floor: Math.min(floors, Math.max(1, Math.floor(floor) || 1)),
     tick: 0,
     kills: 0,
+    clearAt: 0,
     picks: [],
     nextId: 1,
-    hero: heroStats(hero),
+    hero: heroStats(hero, base),
   };
   startFloor(s);
   return s;
@@ -726,6 +728,7 @@ export function step(s, dir, out = null, act = 0) {
     s.queue = [];
     s.shots = s.shots.filter((b) => b.own !== 'foe');
     s.lull = DESCENT.clearTicks;
+    s.clearAt = s.tick;
     out?.push({ t: 'clear', floor: s.floor });
     return s;
   }
@@ -745,7 +748,7 @@ export function pick(s, i) {
 
 export const cleared = (s) => (s.phase === 'pick' || s.phase === 'won' || (s.phase === 'fight' && s.lull > 0) ? s.floor : s.floor - 1);
 
-export const summary = (s) => ({ phase: s.phase, floor: s.floor, cleared: cleared(s), tick: s.tick, kills: s.kills, hp: s.hero.hp, picks: s.picks.slice() });
+export const summary = (s) => ({ phase: s.phase, floor: s.floor, cleared: cleared(s), tick: s.tick, clearAt: s.clearAt, kills: s.kills, hp: s.hero.hp, picks: s.picks.slice() });
 
 export function createLog() {
   return { v: 2, moves: [], acts: [], picks: [], end: 0 };

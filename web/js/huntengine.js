@@ -1,18 +1,44 @@
-import { CASTLES, HEROES, FARM, FARM_BASE_DAYS, castleFarmMult, mintConvert } from './data.js';
+import { CASTLES, HEROES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult } from './data.js';
 import { isTrial } from './trial.js';
-import { OIL_PAY } from './hunt.js';
+import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
 import { REALM_LIVE } from './realmlive.js';
 import { restFedSec, starvingAt } from './homestead.js';
-import { huntSpan, ruleRateOf, restStep, squirePass, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
+import { horseFarmMap } from './horses.js';
+import { huntSpan, ruleRateOf, restStep, squirePass, squireModeOf, castleRankOf, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
 
 export const ENGINE_V = 1;
 
 export const FORGIVE_UNTIL = Date.UTC(2026, 10, 23, 3);
 
-export const HERO_FIELDS = ['id', 'key', 'level', 'energy', 'shield', 'status', 'castle', 'hold', 'pin', 'battery', 'since', 'trial', 'ate', 'mint', 'fedUntil'];
+export const FORGIVE_REVEAL_UNTIL = FORGIVE_UNTIL + 60 * 3600e3;
+
+export const HUNGER_HUNT_FROM = Date.UTC(2026, 10, 27);
+
+export const LIVE_FLOOR_UNTIL = Date.UTC(2026, 10, 13, 12);
+
+export const LIVE_AHEAD = Object.freeze([
+  Object.freeze({ actionId: 'ac4d9e99-134b-42eb-95b5-b0fe7350861c', from: Date.UTC(2026, 10, 28, 9), chest: 2, war: 1 }),
+]);
+
+export const liveAheadOk = (actionId, from, f) => !!f && LIVE_AHEAD.some((x) => x.actionId === actionId && x.from === from && x.chest === f.chest && x.war === f.war);
+
+export const HERO_FIELDS = ['id', 'key', 'level', 'energy', 'shield', 'status', 'castle', 'hold', 'pin', 'battery', 'since', 'trial', 'ate', 'mint', 'fedUntil', 'horseFarm'];
 
 export const FIGHT_Q = FIGHT_DAILY.step;
+
+function withHorseFarm(s, map) {
+  const p = map ? Number(map[s.id]) : 0;
+  if (Number.isFinite(p) && p > 0) s.horseFarm = p;
+  else delete s.horseFarm;
+  return s;
+}
+
+function horseMultsOf(input) {
+  const out = new Map();
+  for (const h of input.heroes || []) if (Number.isFinite(h.horseFarm) && h.horseFarm > 0) out.set(h.id, 1 + h.horseFarm / 100);
+  return out;
+}
 
 export function heroSnap(h) {
   const out = {};
@@ -20,7 +46,7 @@ export function heroSnap(h) {
   return out;
 }
 
-export function legInput(heroes, from, to, { live = false, paid, castle = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, oilUntil = 0, lots = [], realm = null } = {}) {
+export function legInput(heroes, from, to, { live = false, paid, castle = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, squireKill = false, oilUntil = 0, lots = [], realm = null, horseFarm = null } = {}) {
   return {
     v: ENGINE_V,
     from,
@@ -36,11 +62,15 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, au
     hunger: !!hunger,
     squire: !!squire,
     squireRest: true,
+    castleRarity: true,
+    shieldFarm: true,
     ...(squire && squireFarm ? { squireFarm: true } : {}),
+    ...(squire && squireFarm ? { castleFarm: true } : {}),
+    ...(squire && squireKill ? { squireKill: true } : {}),
     ...(hunger ? { hungerHunt: true } : {}),
     oilUntil: live && Number.isFinite(oilUntil) ? oilUntil : 0,
     lots: (lots || []).filter((l) => l && l.pool === 'farm').map((l) => ({ pool: 'farm', amount: l.amount, at: l.at })),
-    heroes: heroes.map((h) => mintConvert(heroSnap(h), from)),
+    heroes: heroes.map((h) => withHorseFarm(mintConvert(heroSnap(h), from), horseFarm)),
   };
 }
 
@@ -52,16 +82,18 @@ export function castleIndexOf(castles) {
   return -1;
 }
 
-export function legRules({ castles, squire, boosts, lots } = {}, hunger = false) {
+export function legRules({ castles, squire, boosts, lots, horses } = {}, hunger = false) {
   return {
     castle: castleIndexOf(castles),
     autoSend: castles?.autoSend !== false,
     keep: !!boosts?.keep,
     hunger: !!hunger,
     squire: (squire?.owned || 0) > 0 && squire.on !== false,
-    squireFarm: (squire?.owned || 0) > 0 && squire.on !== false,
+    squireFarm: (squire?.owned || 0) > 0 && squire.on !== false && squireModeOf(squire.focus) === 'farm',
+    squireKill: (squire?.owned || 0) > 0 && squire.on !== false && squireModeOf(squire.focus) === 'kill',
     oilUntil: Number.isFinite(boosts?.oil) ? boosts.oil : 0,
     lots: lots || [],
+    horseFarm: horseFarmMap(horses),
   };
 }
 
@@ -97,6 +129,7 @@ export function runLeg(input, heroes = null, tap = null) {
   const list = heroes || input.heroes.map((h) => ({ ...h }));
   const castle = input.castle >= 0 ? CASTLES[input.castle] : null;
   const castlePay = castleFarmMult(castle && { bonus: castleBonusOf(input) });
+  const horseMult = horseMultsOf(input);
   const live = !!input.live;
   const q = {};
   let at = input.from;
@@ -111,6 +144,8 @@ export function runLeg(input, heroes = null, tap = null) {
   } : null;
   const { keep, hunger, autoSend, lots } = input;
   const starve = hunger && input.hungerHunt === true;
+  const castleRank = input.castleRarity === true ? castleRankOf(input.castleFarm === true ? 'farm' : 'rarity') : null;
+  const shieldPay = input.shieldFarm === true ? shieldFarmMult : () => 1;
   const oilUntil = live ? input.oilUntil || 0 : 0;
   const oil = OIL_PAY / 1000;
   const farmDays = farmDaysOf(input);
@@ -128,12 +163,12 @@ export function runLeg(input, heroes = null, tap = null) {
         return stake;
       };
       return {
-        ...(input.paid === 0 ? { paid: 0 } : {}), share: PACE_DEFAULT, rate: (h) => ruleRateOf(h, stakeNow() * castlePay) * (at < oilUntil ? oil : 1),
-        rest: (dt) => { restStep(part, dt, { castle, autoSend, keep, hunger, now: at, starve }); at += dt * 1000; },
+        ...(input.paid === 0 ? { paid: 0 } : {}), share: PACE_DEFAULT, rate: (h) => ruleRateOf(h, stakeNow() * castlePay * (horseMult.get(h.id) || 1)) * shieldPay(h) * (at < oilUntil ? oil : 1),
+        rest: (dt) => { restStep(part, dt, { castle, autoSend, keep, hunger, now: at, starve, castleRank }); at += dt * 1000; },
         ...(starve ? { fed: (h, dt) => restFedSec(h, true, at, dt) } : {}),
         squire: input.squire ? () => {
           const off = part.filter((h) => h.status !== 'work');
-          squirePass(part, castle, input.squireRest === true, input.squireFarm === true ? 'farm' : 'rarity', starve ? (h) => starvingAt(h, true, at) : null);
+          squirePass(part, castle, input.squireRest === true, input.squireKill === true ? 'kill' : input.squireFarm === true ? 'farm' : 'rarity', starve ? (h) => starvingAt(h, true, at) : null, castleRank);
           sent += off.filter((h) => h.status === 'work').length;
         } : null,
         broken: brokenOf, hit: hitShieldOf, onPay,
@@ -201,6 +236,25 @@ export function replayHour(engine, fight = []) {
   };
 }
 
+export function legEnergyBreaks(legs) {
+  const out = [];
+  if (!Array.isArray(legs)) return out;
+  for (let i = 0; i + 1 < legs.length; i++) {
+    const a = legs[i];
+    const b = legs[i + 1];
+    if (!a || !b || a.to !== b.from || !Array.isArray(a.heroes) || !Array.isArray(b.heroes)) continue;
+    const list = a.heroes.map((h) => ({ ...h }));
+    try {
+      runLeg(a, list);
+    } catch {
+      continue;
+    }
+    const end = new Map(list.map((h) => [h.id, h.energy]));
+    for (const h of b.heroes) if (h && end.has(h.id) && end.get(h.id) !== h.energy) out.push({ leg: i + 1, id: h.id, at: b.from });
+  }
+  return out;
+}
+
 function legsWhy(refs) {
   const legs = refs.engine?.legs;
   if (!Array.isArray(legs)) return null;
@@ -214,9 +268,29 @@ function legsWhy(refs) {
     if (leg.realm !== undefined && (!leg.realm || !f(leg.realm.emission) || !f(leg.realm.index))) return 'realm';
     if (leg.castle >= 0 && leg.castleBonus !== undefined && leg.castleBonus !== CASTLES[leg.castle]?.bonus && leg.castleBonus !== RECORDED_CASTLE_BONUS[leg.castle]) return 'castle';
     if (leg.farmDays !== undefined && !farmDaysKnown(leg.farmDays)) return 'farmDays';
+    if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
+    if (leg.hunger === true && leg.hungerHunt !== true && !(leg.from < HUNGER_HUNT_FROM)) return 'hunger';
   }
   return null;
 }
+
+export function legHeroesBad(heroes) {
+  if (!Array.isArray(heroes)) return false;
+  const ids = new Set();
+  for (const h of heroes) {
+    if (!h || !Object.hasOwn(HEROES, h.key) || !Number.isSafeInteger(h.level) || h.level < 1 || ids.has(h.id)) return true;
+    ids.add(h.id);
+    if (h.shield !== undefined && !(h.shield >= 0)) return true;
+    if (h.energy !== undefined && !(Number.isFinite(h.energy) && h.energy >= 0 && h.energy <= maxEnergyOf(h))) return true;
+    if (h.level > LEVEL_MAX[HEROES[h.key].rarity]) return true;
+    if (h.shield !== undefined && h.shield > maxShieldOf(h)) return true;
+    if (h.since !== undefined && !Number.isFinite(h.since)) return true;
+  }
+  return false;
+}
+
+export const FARM_TABLE0_UNTIL = Date.UTC(2026, 10, 20, 16);
+export const isFarmDaysTable0 = (days) => !!days && typeof days === 'object' && Object.keys(RECORDED_FARM_DAYS[0]).every((k) => days[k] === RECORDED_FARM_DAYS[0][k]);
 
 export const RECORDED_CASTLE_BONUS = Object.freeze([0, 25, 50, 80, 115, 150]);
 
@@ -236,7 +310,7 @@ export function fightRepeated(fight) {
   return new Set(days).size !== days.length;
 }
 
-export function checkHour(refs, warShare) {
+export function checkHour(refs, warShare, actionId = null) {
   if (!refs?.engine) return { ok: false, why: 'no engine input' };
   const inputWhy = fightRepeated(refs.fight) ? 'fight' : legsWhy(refs);
   if (inputWhy) return { ok: false, why: inputWhy };
@@ -251,7 +325,7 @@ export function checkHour(refs, warShare) {
     : Math.round(replay.kills) !== refs.kills ? 'kills'
       : Math.round(replay.fieldSec) !== refs.fieldSec ? 'fieldSec'
         : refs.earned !== Math.max(0, Math.floor(refs.gross * refs.mult * 1000)) ? 'earned'
-          : splitWhy(refs, warShare);
+          : splitWhy(refs, warShare, actionId);
   return why ? { ok: false, why, replay } : { ok: true, replay };
 }
 
@@ -261,24 +335,35 @@ export function roiBoundsOk(refs) {
   return Number.isSafeInteger(cut) && Number.isSafeInteger(vault) && vault >= 0 && vault <= cut && cut <= refs.earned;
 }
 
-export function splitWhy(refs, warShare) {
-  if (!roiBoundsOk(refs)) return 'roi';
+export const huntCutOf = (amount, pct) => Math.floor((amount * pct) / 100 / 10 + 1e-6) * 10;
+
+export function roiCutOk(refs) {
+  const { roiCut, roiPct, roiVault } = refs;
+  if (roiCut === undefined) return roiPct === undefined && roiVault === undefined;
+  if (!(Number.isFinite(roiPct) && roiPct > 0 && roiPct <= FARM_ROI.capPct)) return false;
+  const rest = Math.max(0, refs.earned - (refs.live?.earned || 0) - refs.war);
+  return roiCut > 0 && roiCut === huntCutOf(rest, roiPct) && (roiVault ?? 0) === huntCutOf(roiCut, FARM_ROI.vaultPct);
+}
+
+export function splitWhy(refs, warShare, actionId = null) {
+  if (!roiBoundsOk(refs) || !roiCutOk(refs)) return 'roi';
+  if (!(refs.chest >= 0 && refs.war >= 0)) return 'split';
   const live = refs.live || null;
   const f = refs.forgiven;
   if (f !== undefined) {
     const n = (v) => Number.isSafeInteger(v) && v >= 0;
     if (!live || !f || !n(f.chest) || !n(f.war) || f.chest + f.war === 0 || (f.chest > 0 && refs.chest !== 0) || (f.war > 0 && refs.war !== 0)) return 'forgiven';
-    if (!(Number.isFinite(refs.from) && refs.from < FORGIVE_UNTIL)) return 'forgiven';
+    if (!(Number.isFinite(refs.from) && refs.from < FORGIVE_UNTIL) && !(refs.forgivenWhy === 'liveAhead' && liveAheadOk(actionId, refs.from, f))) return 'forgiven';
   }
   const fc = f?.chest || 0;
   const fw = f?.war || 0;
-  return live && !liveOk(live, f ? Infinity : refs.gross, warShare) ? 'live'
+  return live && !liveOk(live, f ? Infinity : refs.gross, warShare, refs.to) ? 'live'
     : refs.war - fw + (live?.war || 0) !== Math.round(refs.earned * warShare) ? 'war'
       : refs.chest - fc + refs.war + (refs.roiCut || 0) + (live?.earned || 0) !== refs.earned ? 'split' : null;
 }
 
 
-const liveFloorOk = (f) => f === HUNT_MULT || f === LIVE_FLOOR;
+const liveFloorOk = (f, at) => f === HUNT_MULT || (f === LIVE_FLOOR && Number.isFinite(at) && at <= LIVE_FLOOR_UNTIL);
 
 export const liveEarned = (gross, floor = HUNT_MULT) => Math.max(0, Math.floor(gross * floor * 1000));
 
@@ -293,13 +378,13 @@ export function forecastLeg(input, warShare, ids = null) {
   return { gross, earned, war, chest: earned - war };
 }
 
-export const liveOk = (live, gross, warShare) => {
+export const liveOk = (live, gross, warShare, to) => {
   const f = live?.floor ?? LIVE_FLOOR;
-  return liveFloorOk(f) && Number.isFinite(live?.gross) && live.gross >= 0 && live.gross <= gross
+  return liveFloorOk(f, to) &&Number.isFinite(live?.gross) && live.gross >= 0 && live.gross <= gross
     && live.earned === liveEarned(live.gross, f) && live.war === liveWar(live.earned, warShare);
 };
 
-export const checkLive = (r, warShare) => roiBoundsOk(r) && liveFloorOk(r.floor) && Number.isFinite(r.prev) && Number.isFinite(r.gross) && r.prev >= 0 && r.gross >= r.prev
+export const checkLive = (r, warShare) => roiBoundsOk(r) && r.chest >= 0 && r.war >= 0 && liveFloorOk(r.floor, r.at) &&Number.isFinite(r.prev) && Number.isFinite(r.gross) && r.prev >= 0 && r.gross >= r.prev
   && r.earned === liveEarned(r.gross, r.floor) - liveEarned(r.prev, r.floor)
   && r.war === liveWar(liveEarned(r.gross, r.floor), warShare) - liveWar(liveEarned(r.prev, r.floor), warShare)
   && r.chest + r.war + (r.roiCut || 0) === r.earned;

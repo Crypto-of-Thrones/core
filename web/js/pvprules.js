@@ -24,6 +24,10 @@ export const countedMin = (chest, flat = PVP.countedFlat) => Math.min(chest * PV
 
 export const defenseReturnPct = (n) => Math.max(0, Math.round((PVP.defenseReturnPct - (Math.max(1, n) - 1) * PVP.defenseReturnStep) * 1e4) / 1e4);
 
+export const pvpBracket = (rarity) => (rarity === 'free' ? 'common' : String(rarity || ''));
+
+export const rarityCap = (rarity) => PVP.rarityCap[rarity] ?? PVP.rarityCap.common;
+
 export const battlePower = fieldPower;
 
 export const ladderEligible = (att, dfd) => battlePower(att) >= PVP.defenseBand * battlePower(dfd);
@@ -54,7 +58,20 @@ export function resolveRaid(k, randomness, { rule, countedFlat } = {}) {
   }
   const take = won ? Math.floor(Math.min(k.chest * PVP.take, k.lootLeft)) : 0;
   const gain = Math.floor(take * PVP.toRaider);
-  const floor = countedMin(k.chest / 1000, countedFlat) * 1000;
+  const flat = countedFlat ?? PVP.countedFlat;
+  const floor = countedMin(k.chest / 1000, flat) * 1000;
   const counted = won && take >= floor;
-  return { won, take, gain, burned: take - gain, counted, floor, log, luck };
+  return { won, take, gain, burned: take - gain, counted, floor, flat, log, luck };
+}
+
+export async function poolHash(ids) {
+  const bytes = new TextEncoder().encode(`COT-PVP-POOL-v1\n${JSON.stringify(ids)}`);
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function rowToken(salt, acct) {
+  const bytes = new TextEncoder().encode(`COT-PVP-ROW-v1\n${salt}\n${acct}`);
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(d.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
 }

@@ -2,6 +2,7 @@ import { HEROES, JOUST, RARITIES, HORSES } from './data.js';
 import { combatStats, mixSeed, seeded, maxEnergyOf } from './hunt.js';
 import { pvpFighter, pvpArmor, gearDef, ALL_SLOTS } from './gear.js';
 import { SERVER_MODE } from './buildprofile.js';
+import { prizeShares } from './duel.js';
 
 export const JOUST_SIZE = 3;
 
@@ -11,11 +12,11 @@ export function joustSquad(heroes, ids, power) {
   const roster = Array.isArray(heroes) ? heroes : [];
   const byId = new Map(roster.map((x) => [x.id, x]));
   const out = [];
-  const keys = new Set();
+  const taken = new Set();
   const take = (x) => {
-    if (!x || x.trial || out.length >= JOUST_SIZE || keys.has(x.key)) return;
+    if (!x || x.trial || out.length >= JOUST_SIZE || taken.has(x.id)) return;
     out.push(x.id);
-    keys.add(x.key);
+    taken.add(x.id);
   };
   for (const id of Array.isArray(ids) ? ids : []) take(byId.get(id));
   for (const x of [...roster].sort((a, b) => power(b) - power(a))) take(x);
@@ -228,35 +229,55 @@ export function playJoust(seed, rating, squad, power, foes) {
   return { rival, A, B, gearB, res: fightJoust(A, B, seed) };
 }
 
-export function settleFight(a, won, now) {
+export function settleFight(a, won, now, foe) {
   const day = joustDay(now);
   if (a.day !== day) { a.day = day; a.today = 0; }
   a.today++;
   a.fights++;
   a.pool += JOUST.pool;
-  if (won) { a.wins++; a.rating += JOUST.winRating; return JOUST.win; }
+  a.rating = ratingAfter(a.rating, won, foe);
+  if (won) { a.wins++; return JOUST.win; }
   a.losses++;
-  a.rating = Math.max(JOUST.floor, a.rating - JOUST.lossRating);
   return 0;
+}
+
+export function ratingAfter(from, won, foe) {
+  if (Number.isFinite(foe)) return Math.max(JOUST.floor, from + eloDelta(from, foe, won));
+  return won ? from + JOUST.winRating : Math.max(JOUST.floor, from - JOUST.lossRating);
 }
 
 export function rollSeason(a, now) {
   const s = joustSeason(now);
   if (a.season >= s) return null;
   if (a.season < 0) { a.season = s; return null; }
-  const out = { season: a.season, pool: a.pool, champion: joustLadder(a.rating)[0][0] === 'You' };
+  const ladder = joustLadder(a.rating);
+  const place = ladder.findIndex(([n]) => n === 'You') + 1;
+  const prize = (prizeShares(Math.round(a.pool * 1000), ladder.length, JOUST.split)[place - 1] || 0) / 1000;
+  const out = { season: a.season, pool: a.pool, champion: place === 1, place, prize };
   a.season = s;
   a.pool = 0;
   return out;
 }
 
 
-export const JOUST_QUEUE = Object.freeze({ bandStart: 100, bandStep: 100, bandEveryMs: 60e3, openAfterMs: 10 * 60e3, timeoutMs: 24 * 3600e3 });
+export const JOUST_QUEUE = Object.freeze({ powerStart: 0.15, powerStep: 0.05, powerMax: 0.5, bandEveryMs: 60e3, timeoutMs: 24 * 3600e3, rematchMs: 2 * 3600e3 });
 
-export function queueBand(waitMs) {
+export function powerBand(waitMs) {
   const w = Math.max(0, Number.isFinite(waitMs) ? waitMs : 0);
-  if (w >= JOUST_QUEUE.openAfterMs) return Infinity;
-  return JOUST_QUEUE.bandStart + JOUST_QUEUE.bandStep * Math.floor(w / JOUST_QUEUE.bandEveryMs);
+  const steps = Math.floor(w / JOUST_QUEUE.bandEveryMs);
+  return Math.min(JOUST_QUEUE.powerMax, Math.round((JOUST_QUEUE.powerStart + JOUST_QUEUE.powerStep * steps) * 100) / 100);
+}
+
+export function powerFits(a, b, waitMs) {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) return false;
+  return Math.max(a, b) <= Math.min(a, b) * (1 + powerBand(waitMs)) + 1e-9;
+}
+
+export const JOUST_ELO = Object.freeze({ k: 36, scale: 400 });
+
+export function eloDelta(mine, foe, won) {
+  const expected = 1 / (1 + 10 ** ((foe - mine) / JOUST_ELO.scale));
+  return Math.round(JOUST_ELO.k * ((won ? 1 : 0) - expected));
 }
 
 export const queueLocked = (queue, id) => Array.isArray(queue?.ids) && queue.ids.includes(id);

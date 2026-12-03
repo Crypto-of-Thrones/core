@@ -1,5 +1,5 @@
 
-export function squireStep(heroes, { cap, slots = 0, ready = 0.8, maxEnergy, maxShield, power, rank = () => 0 }) {
+export function squireStep(heroes, { cap, slots = 0, ready = 0.8, maxEnergy, maxShield, power, rank = () => 0, castleRank = null }) {
   heroes = heroes.filter((x) => x.status === 'work' || !x.pin);
   let changes = 0;
   const broken = (x) => x.shield <= 0;
@@ -33,7 +33,13 @@ export function squireStep(heroes, { cap, slots = 0, ready = 0.8, maxEnergy, max
 
   for (const x of heroes) if (x.status === 'idle' && !broken(x) && !isReady(x)) toRest(x);
 
-  if (slots > 0) {
+  if (slots > 0 && castleRank) {
+    const guests = heroes.filter((x) => x.status === 'rest' && x.castle);
+    const tired = heroes.filter((x) => x.status === 'rest' && !x.castle && ratio(x) < 1);
+    const moved = castleByRank(guests, tired, slots, castleRank, ratio, 0.1);
+    changes += moved.changes;
+    for (const out of moved.evicted) if (working().length < cap && isReady(out)) toWork(out);
+  } else if (slots > 0) {
     const guests = heroes.filter((x) => x.status === 'rest' && x.castle);
     const tired = heroes.filter((x) => x.status === 'rest' && !x.castle && ratio(x) < 1).sort((a, b) => ratio(a) - ratio(b));
     while (guests.length < slots && tired.length) {
@@ -58,6 +64,33 @@ export function squireStep(heroes, { cap, slots = 0, ready = 0.8, maxEnergy, max
     }
   }
   return changes;
+}
+
+export function castleByRank(guests, out, slots, rank, ratio, gap = null) {
+  const queue = out.slice().sort((a, b) => rank(b) - rank(a) || ratio(a) - ratio(b));
+  const evicted = [];
+  let changes = 0;
+  while (guests.length < slots && queue.length) {
+    const x = queue.shift();
+    x.castle = true;
+    guests.push(x);
+    changes++;
+  }
+  while (queue.length && guests.length) {
+    guests.sort((a, b) => rank(a) - rank(b) || ratio(b) - ratio(a));
+    const g = guests[0];
+    const x = queue[0];
+    const rarer = rank(x) > rank(g);
+    const moreTired = gap !== null && rank(x) === rank(g) && ratio(x) < ratio(g) - gap;
+    if (!rarer && !moreTired) break;
+    queue.shift();
+    x.castle = true;
+    g.castle = false;
+    guests[0] = x;
+    evicted.push(g);
+    changes++;
+  }
+  return { changes, evicted };
 }
 
 export const squirePrice = (cfg, sold) => cfg.base + cfg.step * sold;

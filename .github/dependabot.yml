@@ -6,7 +6,9 @@ updates:
       interval: weekly
     cooldown:
       default-days: 3
-    open-pull-requests-limit: 5
+    # The program crates stay pinned to the deployed, verified build, so version
+    # update pull requests are off. Security updates are not affected by this limit.
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:

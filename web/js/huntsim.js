@@ -1,6 +1,6 @@
 import { HEROES, RARITIES, FARM, SUMMON_COST, OUTSIDE_REST, BATTERY, FIELD_CAP, SQUIRE, SHIELD_HIT, shieldWear, skillMods, maxShieldOf, legMintMult } from './data.js';
 import { payoutMult } from './realmlive.js';
-import { squireStep } from './squire.js';
+import { squireStep, castleByRank } from './squire.js';
 import { maxEnergyOf } from './hunt.js';
 import { stakeFarmPct, teamFactor } from './stakerules.js';
 import { isTrial, paidFirst, trialFarmMult } from './trial.js';
@@ -127,7 +127,7 @@ export function hitShieldOf(h, points) {
   return true;
 }
 
-export function restStep(heroes, dt, { castle = null, autoSend = true, keep = false, hunger = false, now = 0, starve = hunger } = {}) {
+export function restStep(heroes, dt, { castle = null, autoSend = true, keep = false, hunger = false, now = 0, starve = hunger, castleRank = null } = {}) {
   const slots = castle ? castle.slots : 0;
   let inside = 0;
   for (const x of heroes) {
@@ -135,7 +135,10 @@ export function restStep(heroes, dt, { castle = null, autoSend = true, keep = fa
     if (x.status !== 'rest') { x.castle = false; delete x.ate; continue; }
     if (x.castle) { if (inside < slots) inside++; else x.castle = false; }
   }
-  if (autoSend && inside < slots) {
+  if (autoSend && castleRank && slots > 0) {
+    castleByRank(heroes.filter((x) => x.status === 'rest' && x.castle), heroes.filter((x) => x.status === 'rest' && !x.castle && !x.hold && x.energy < maxEnergyOf(x)),
+      slots, castleRank, (x) => x.energy / maxEnergyOf(x));
+  } else if (autoSend && inside < slots) {
     const tired = heroes.filter((x) => x.status === 'rest' && !x.castle && !x.hold && x.energy < maxEnergyOf(x))
       .sort((a, b) => a.energy / maxEnergyOf(a) - b.energy / maxEnergyOf(b));
     for (const x of tired.slice(0, slots - inside)) x.castle = true;
@@ -158,16 +161,27 @@ export const squirePowerOf = (h) => heroPowerOf(h) - (isTrial(h) ? 1e6 : 0);
 const SQUIRE_RARITY_ORDER = Object.keys(RARITIES);
 export const squireRankOf = (h) => (isTrial(h) ? -1 : Math.max(0, SQUIRE_RARITY_ORDER.indexOf(HEROES[h.key]?.rarity)));
 
-export function squirePass(heroes, castle = null, restTired = true, mode = 'rarity', skip = null) {
+export function squirePass(heroes, castle = null, restTired = true, mode = 'rarity', skip = null, castleRarity = false) {
   if (skip) heroes = heroes.filter((x) => !skip(x));
   const bench = heroes.filter((x) => x.status === 'idle' && !brokenOf(x) && (restTired || x.energy >= maxEnergyOf(x) * SQUIRE.ready));
   return squireStep(heroes.filter((x) => x.status === 'work' || x.status === 'rest' || bench.includes(x)), {
     cap: FIELD_CAP, slots: castle ? castle.slots : 0, ready: SQUIRE.ready, maxEnergy: maxEnergyOf, maxShield: maxShieldOf, ...squireOrderOf(mode),
+    ...(castleRarity ? { castleRank: castleRarity === true ? squireRankOf : castleRarity } : {}),
   }) > 0;
 }
 
 export const squireOrderOf = (mode) => (mode === 'farm'
   ? { power: (h) => ruleRateOf(h), rank: (h) => (isTrial(h) ? -1 : 0) }
-  : { power: squirePowerOf, rank: squireRankOf });
+  : mode === 'kill'
+    ? { power: (h) => ruleRateOf(h), rank: (h) => (isTrial(h) ? -1 : FARM.killsPerMin[HEROES[h.key]?.rarity] || 0) }
+    : { power: squirePowerOf, rank: squireRankOf });
 
-export const SQUIRE_MODES = ['rarity', 'farm'];
+export const SQUIRE_MODES = ['rarity', 'farm', 'kill'];
+
+export const SQUIRE_FOCUS = ['day', 'rarity', 'kill'];
+
+export const squireModeOf = (f) => (f === 'rarity' || f === 'kill' ? f : 'farm');
+
+export const squireFarmRankOf = (h) => (isTrial(h) ? -1 : ruleRateOf(h));
+
+export const castleRankOf = (mode) => (mode === 'farm' ? squireFarmRankOf : squireRankOf);

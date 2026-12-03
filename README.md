@@ -71,31 +71,39 @@ node tools/replay-hunt-test.mjs
 node tools/replay-hunt.mjs hour.json
 
 # 3. Verify the whole public ledger of an account on mainnet (<audit-id>: the account's public
-#    audit id, 32 characters of a-z and 2-7, as in the game's public audit links)
+#    audit id, 32 characters of a-z and 2-7, as in the game's public audit links). Add
+#    --acct ACCT (the account's own id) to check the Merkle step and the anchor: without it the
+#    run ends NOT VERIFIED with exit code 3.
 node tools/verify/verify.mjs <audit-id> --mainnet --base https://api.cot.gg \
-  --rpc https://api.mainnet-beta.solana.com --program Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC
+  --rpc https://api.mainnet-beta.solana.com --program Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC \
+  --context
 
 # 3b. The same on the public devnet beta
 node tools/verify/verify.mjs <audit-id> --base https://api-beta.cot.gg --rpc https://api.devnet.solana.com
 ```
 
 `verify.mjs` downloads the account's public ledger, checks the hash chain, the Merkle proof of
-every entry (only with `--acct`: without it the `merkle` step is reported as `skip`), the
-anchoring transaction on Solana, every drand beacon, and re-runs the rule of each entry. It checks every entry to the end, prints one line per entry and a summary, and then exits
-with code 1 if any check failed (0 when everything passed, 2 on a usage error or when the ledger
-cannot be read, 3 when every check passed but no draw was replayed or, with `--mainnet`, an anchor
-was not read on chain, see below). Useful flags:
+every entry (only with `--acct`: without it the `merkle` step is reported as `skip`, and with it
+the anchor step is skipped too), the anchoring transaction on Solana, every drand beacon, and
+re-runs the rule of each entry. It checks every entry to the end, prints one line per entry and a
+summary, and then exits with code 1 if any check failed (0 when everything passed, 2 on a usage
+error or when the ledger cannot be read, 3 when every check passed but some part of the proof did
+not run: no draw replayed, an anchor not read on chain, no anchor on chain yet, or, with
+`--mainnet`, the public record of a collective prize not read or a hidden entry that moves value,
+see below). Useful flags:
 
 | Flag | Meaning |
 |---|---|
 | `--base URL` | The game server that serves the public ledger (`https://api.cot.gg` on mainnet, `https://api-beta.cot.gg` for the beta) |
 | `--rpc URL` | Any Solana JSON-RPC endpoint; the anchors are read on chain through it |
-| `--mainnet` | Mainnet rules: `--rpc` is required, only `settle_epoch` anchors are accepted, and every anchor must be read on chain (a pass that skipped one exits 3) |
-| `--acct ACCT` | Optional: the account's own id (40 hex characters), needed only for the Merkle step; the public proof leaves it out |
+| `--mainnet` | Mainnet rules: `--rpc` is required (and `--program` with the mainnet id, since this tree's build profile pins the devnet one), only `settle_epoch` anchors are accepted, and a hidden entry that moves value exits 3 (every anchor must be read on chain in every mode, see below) |
+| `--acct ACCT` | The account's own id (40 hex characters), needed for the Merkle step and so for the anchor step; the public proof leaves it out, so a run without it exits 3 |
 | `--file entries.json` | Verify a saved copy of the ledger instead of downloading it |
 | `--from YYYY-MM-DD`, `--days N` | Limit the time window |
 | `--known SEQ:HASH` | Pin an entry you saved earlier; a rewritten history then fails |
 | `--program ID` | The program id whose ledger head anchors the epochs |
+| `--anchor-key PUBKEY` | The key that must sign the anchoring transactions. A Memo anchor (devnet beta) always needs one: anyone can send a Memo with the right text, so without the game's anchoring key a Memo anchor reads `unchecked` and the run exits 3. A game build passes its own key by itself (the build profile's `MEMO_ANCHOR_KEY`); this repository's profile leaves it out, so give the key here |
+| `--context` | Read the public record a collective prize replays from (the Lottery day, the World Boss event, the Vigil fight), as the Statement does; required by `--mainnet` for those prizes |
 | `--rules-ref COMMIT` | The commit of the rule code you are running (see below) |
 | `--json` | Machine-readable output |
 
@@ -114,21 +122,57 @@ A run where every check passed but something is still open ends with `PASS, NOT 
 reason: entries recorded under other rules (their replay was not run), anchors still pending or
 not read on chain, or entries still waiting for a step. With `--json` the same reasons are in the
 `reasons` array (`code` `rules` with the `commits`, `anchors` with `pending` and `unchecked`, or
-`wait`). The exit code is 0 for any pass, final or not, with one exception: when the account
-has draws and none of them was replayed (all recorded under other rules, or checked by signature
-only), no outcome was verified, so the run prints a `NOT VERIFIED: 0 of N draw entries replayed` line
-(`noReplay` in `--json`) and exits with code 3. Each server deploy records its own commit, so a
-release often matches none of them: re-run with the release named in that line, or with
-`--rules-ref any`.
+`wait`). A `PASS, NOT FINAL` run exits with code 0 only when none of the `NOT VERIFIED` rules
+below applies; each of them prints its own `NOT VERIFIED` line and exits with code 3, never 0.
 
-With `--mainnet` every anchor is mandatory. A run in which every check passed but the anchor step
-of some entry did not run (no `--acct`, or a proof route that serves only the leaf hash) prints a
-`NOT VERIFIED: K of N entries had no anchor read on chain` line (`anchorSkip` in `--json`) and
-exits with code 3, never 0. The public proof route serves only the leaf hash (it leaves out the
-fields a wallet guess could be tested against), so a third-party run with `--mainnet` currently
-ends with this line: the chain, the drand beacons and the rule replays are still checked and
-reported, but the anchor is not. The account owner checks the Merkle step and the anchor in the
-game's Statement. Without `--mainnet` the same run stays `PASS, NOT FINAL` with exit code 0.
+- **No draw replayed.** When the account has draws and none of them was replayed (all recorded
+  under other rules, or checked by signature only), no outcome was verified: the run prints a
+  `NOT VERIFIED: 0 of N draw entries replayed` line (`noReplay` in `--json`). Each server deploy
+  records its own commit, so a release often matches none of them: re-run with the release named
+  in that line, or with `--rules-ref any`.
+- **An anchor not read on chain.** Every anchor is mandatory, in every mode (mainnet, devnet beta)
+  and for `--file` too. A run in which every check passed but the anchor step of some entry did not
+  run (`skip` or `unchecked`: no `--acct`, no `--rpc`, a proof route that serves only the leaf hash,
+  or a Merkle step that reads `unbound`, see below) prints a
+  `NOT VERIFIED: K of N entries had no anchor read on chain` line (`anchorSkip` in `--json`).
+- **No anchor on chain yet.** A run in which no anchor at all was read on chain, because every
+  entry's hour is still inside its anchoring window (`pending`), authenticates nothing and prints a
+  `NOT VERIFIED: none of the N entries has its anchor on chain yet` line (`anchorSkip` in `--json`).
+  A brand new account therefore reads `NOT VERIFIED` for its first 2 hours or so, until its first
+  hour is anchored: run again after that. A `pending` anchor stays a not-final pass (exit 0) only
+  while at least one other anchor of the same run was read on chain.
+- **A collective prize record not read** (with `--mainnet`). A Lottery, World Boss or Vigil prize
+  whose public record was not read (no `--context`) or not served has no replayed outcome: the run
+  prints a `NOT VERIFIED: K prizes with the public record not read` line (`recordSkip` in
+  `--json`). Pass `--context` to read those records.
+- **A hidden entry that moves value** (with `--mainnet`). A `HIDDEN` row whose masked data still
+  shows a value change (a masked amount or a nonzero `delta`, a withdrawal for one) is a payment
+  the public view does not let the run check: it prints a
+  `NOT VERIFIED: K hidden entries move value` line (`hiddenValue` in `--json`). The account checks
+  it in the game's Statement. Without `--mainnet`, and for a `HIDDEN` row that moves nothing (a
+  wallet swap, a social link), the run prints a `WARNING` line and the exit code is not changed.
+
+The public proof route (`GET /api/ledger/proof/<audit-id>/<seq>`) serves the leaf's `seqFrom`,
+`seqTo`, `headHash` and `hash`, but never the account id (`acct`), the one leaf field a wallet
+guess could be tested against. So a run with `--acct` checks the Merkle step and the anchor from
+outside the game. A run without `--acct` still checks the chain, the drand beacons and the rule
+replays, and reports them, but ends with the anchor line above and exit code 3; the account owner
+checks the Merkle step and the anchor in the game's Statement. When a redacted entry lies between
+an entry and its leaf head, the leaf proves the head but not that entry: its Merkle step reads
+`unbound` (not a failure, never `ok`), its anchor is not read, and the run exits with code 3
+through the anchor rule.
+
+The realm's own log (the Fight Hour commits) has its public proof route too:
+`GET /api/ledger/realm/proof/<seq>` answers the Merkle inclusion proof of realm log entry `seq` in
+its epoch, the same proof an account entry gets, so it is checked against the anchored root with
+`checkProof` in `web/js/ledgerverify.js`.
+
+From epoch 498735 (2026-11-23 15:00 UTC) the anchor step also checks when the `settle_epoch`
+transaction landed: its `blockTime` must be no later than the anchoring window (`anchorDue`, the
+epoch's close plus 2 hours) plus a 10 minute slack. A later anchor reads `bad` (an hour rebuilt
+long after it closed must not pass), and a transaction with no `blockTime` reads `fail` (read it
+again through another RPC). Memo anchors and older epochs are not held to this rule: the launch
+backfill anchored epochs up to 498734 late.
 
 Read the `replayed X of N draw entries (Y signature only, Z other rules)` line that every run prints
 before its verdict (`replay` in `--json`, with `replayed`, `total`, `signatureOnly` and
@@ -149,7 +193,8 @@ summary counts these entries on a `NOTE:` line, apart from the replayed ones.
 
 Every other entry that no rule here re-runs yet (a hunt send, a drop, a quest reward, an invite
 commission, a dungeon or voyage collect, a beta grant, a lottery ticket, a trial grant, a US$
-return conversion, and more) is proven by its hash chain and anchor only. It reports `SIG` with
+return conversion, and more) is covered only by its hash chain, and by its anchor when the run
+read it on chain (a run that read no anchor exits 3, `NOT VERIFIED`). It reports `SIG` with
 `(no rule)`, and the run ends `PASS, NOT FINAL` with the `norule` reason. Many accounts therefore
 do not reach a final `PASS` today. That is the honest state of the verifier, not a regression: an
 entry is called fully proven only when a rule re-ran it, and each new rule turns its kind's rows
@@ -202,7 +247,7 @@ sequenceDiagram
 ```
 
 Because the round is named before it exists and the derivation is public, the server cannot
-choose a favorable outcome. Because the rule function is public, it cannot apply a different rule.
+choose a favorable outcome (within the backdating limit the Audit FAQ describes). Because the rule function is public, it cannot apply a different rule.
 
 ## The hash-chained ledger
 
@@ -240,12 +285,21 @@ flowchart LR
 
 The hunt (the game's main income) runs through a deterministic engine, `web/js/huntengine.js`.
 Given the same input it always produces the same result, with no clock, no randomness of its own
-and no network. The server pays every hunt hour by calling `checkHour` on the recorded input, and
-the input is published inside the hunt entry of the ledger.
+and no network. The server pays every hunt hour through `runLeg`, run on the leg inputs it builds
+for that hour, and those inputs are published inside the hunt entry of the ledger. `checkHour` is
+the audit replay: it runs the same `runLeg` on the published inputs and compares the result with
+what was recorded.
 
 - `tools/replay-hunt.mjs` takes one hunt entry (or its engine input) and recomputes the hour: the
-  entry hash, the spread drawn from the beacon, and the engine result. It also prints the SHA-256
-  of the engine input, which anyone can compare with the published one.
+  entry hash, the spread drawn from the beacon, the map drops rolled again from their uniforms, and
+  the engine result. It also prints the SHA-256 of the engine input, which anyone can compare with
+  the published one. `--mainnet` (the default of a mainnet build) also holds the hour to the mainnet
+  rule: paid at the fixed factor, each leg recording its farm table and, with a castle, its bonus.
+  Exit code 0 when the whole hour replayed, 1 when a check failed, 2 on a usage error, and 3 when
+  nothing failed but a check did not run: a spread with no draw and no fixed factor, map drops with
+  no rolls or no draw to roll them, or a Fight Hour window (held to the realm log, which this tool
+  does not read; `verify.mjs` and the Statement check it). The last line then reads
+  `ENGINE OK (... not checked): not a full replay (exit code 3)`.
 - `tools/replay-hunt-test.mjs` replays frozen golden hours (`tools/fixtures/replay-hunt-golden.json`)
   and checks that the engine's import closure stays inside `web/js/` and holds no secret.
 
@@ -254,7 +308,12 @@ the input is published inside the hunt entry of the ledger.
 `programs/cot_core/` is the Solana program, written with [Anchor](https://www.anchor-lang.com).
 It keeps the vault and player accounts, spends and pays with fee splits checked in integer math,
 accepts claims only with a voucher signed by the game's signer and a unique nonce, and settles the
-hourly ledger epochs (`settle_epoch`). `programs/cot_core/idl/cot_core.json` is its interface.
+hourly ledger epochs (`settle_epoch`). `programs/cot_core/idl/cot_core.json` is its interface;
+its `address` fields carry the mainnet program id below (the export writes it there, since a build
+with default features names that id in `declare_id!`).
+
+The `Config` counter `total_claim_tax` is the lot fee of each claim (the batch claim tax), which
+stays in the reward vault; the name is kept from the first version of the program.
 
 ### Deployed program
 
@@ -306,14 +365,18 @@ The program embeds a `security.txt` (`programs/cot_core/src/lib.rs`, read it wit
 `query-security-txt`). Its `source_revision` and `source_release` name the commit and branch of
 the game's own repository the deployed binary was built from. That history is not public, so the
 binding between this repository and the deployed program is the reproduced hash above, not the
-commit id. The `auditors` field says that no external audit has been completed yet.
+commit id: the `source_revision` of the deployed program (`5713f7f`) is not a commit of this
+repository, and looking it up here finds nothing. The field changes only with a program upgrade,
+signed through the multisig. The `auditors` field says that no external audit has been completed yet.
 
 ## Verification pipeline
 
 Every entry goes through the same steps, reported in this order (`verifyEntry` in
 `web/js/ledgerverify.js`). A step that does not apply to an entry is reported as `skip`; the
-`merkle` step runs only when `--acct` is given, and is `skip` otherwise. Every
-entry is checked; the run ends with a summary and exits with code 1 if any entry failed.
+`merkle` step runs only when `--acct` is given, and is `skip` otherwise; the `anchor` step reads
+the epoch the Merkle step proved, so it is `skip` too without `--acct`. Every entry is checked;
+the run ends with a summary and exits with code 1 if any entry failed, or with code 3 when every
+check passed but an anchor was not read on chain (see the `NOT VERIFIED` rules above).
 
 ```mermaid
 flowchart TD
@@ -384,9 +447,19 @@ that is. For the game rules, each ledger entry names its rule commit, and the `r
 `core-manifest.json` names the commit this tree was exported from. `core-manifest.json` also lists
 the SHA-256 of every file and a `tree` hash of the whole set.
 
-**Can the server pick a good round?** No. The `act` entry that charges the player names a round
-that does not exist yet, and the verifier checks that the entry was written before that round's
-time (the `bound` step).
+**Can the server pick a good round?** Only within a window of minutes. The `act` entry that
+charges the player names a round, and the verifier (the `bound` step) checks that this round is
+the one of the act's own time or of its job's end: never earlier than the first round the server
+may bind at the entry's `ts`, and at most 60 seconds after the later of that `ts` and the job's
+end. It also refuses an entry whose `ts` is more than 300 seconds before the entry it follows.
+With the account id (`--acct`), the Merkle step also refuses an entry dated more than 10 minutes
+before the hour whose epoch sealed it. A speed-up that moves a send's draw is held to the same
+60-second window, and a Vigil prize to the round of its scheduled start. What the chain does not
+prove is the `ts` inside that window: the hourly anchor fixes the order and content of the hour's
+entries, not the moment each one was written, so a dishonest server could still date an entry back
+within its anchored hour (at most about 75 minutes: the hour, its 5-minute close and the 10-minute
+slack) and bind a round it had already seen. Closing that gap needs an on-chain commitment finer
+than the hour; until then that part rests on the server's honesty.
 
 **Why are there no comments in the code?** The modules are exported from the game's repository
 with comments removed. Rust files keep every token on its original line and column, so the

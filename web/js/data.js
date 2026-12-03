@@ -73,13 +73,25 @@ export const PASS = {
   price: 1,
   start: Date.UTC(2026, 10, 20),
   catchUpCap: 5,
+  dayPoints: 100,
   missions: [
-    { key: 'login', icon: 'castle', label: t('data.pass.login.label', null, 'Log in'), hint: t('data.pass.login.hint', null, 'Open the game today.') },
-    { key: 'hunt', icon: 'sword', label: t('data.pass.hunt.label', null, 'Join the hunt'), hint: t('data.pass.hunt.hint', null, 'Send a mercenary to the hunt.') },
-    { key: 'discord', icon: 'users', label: t('data.pass.discord.label', null, 'Discord chat'), hint: t('data.pass.discord.hint', null, 'Talk on the Discord server.') },
-    { key: 'wave', icon: 'map', label: t('data.pass.wave.label', null, 'Clear a wave'), hint: t('data.pass.wave.hint', null, 'Win a Hunt wave today.') },
-    { key: 'spin', icon: 'star', label: t('data.pass.spin.label', null, 'Spin the wheel'), hint: t('data.pass.spin.hint', null, 'Use your free daily wheel spin in Claims.') },
-    { key: 'share', icon: 'trophy', label: t('data.pass.share.label', null, 'Share a feat'), hint: t('data.pass.share.hint', null, 'Share any achievement with your invite link.') },
+    { key: 'login', pts: 10, icon: 'castle', label: t('data.pass.login.label', null, 'Log in'), hint: t('data.pass.login.hint', null, 'Open the game today.') },
+    { key: 'hunt', pts: 15, icon: 'sword', label: t('data.pass.hunt.label', null, 'Join the hunt'), hint: t('data.pass.hunt.hint', null, 'Send a mercenary to the hunt.') },
+    { key: 'discord', pts: 20, icon: 'users', label: t('data.pass.discord.label', null, 'Discord chat'), hint: t('data.pass.discord.hint', null, 'Talk on the Discord server.') },
+    { key: 'wave', pts: 15, icon: 'map', label: t('data.pass.wave.label', null, 'Clear a wave'), hint: t('data.pass.wave.hint', null, 'Win a Hunt wave today.') },
+    { key: 'spin', pts: 20, icon: 'star', label: t('data.pass.spin.label', null, 'Spin the wheel'), hint: t('data.pass.spin.hint', null, 'Use your free daily wheel spin in Claims.') },
+    { key: 'share', pts: 20, icon: 'trophy', label: t('data.pass.share.label', null, 'Share a feat'), hint: t('data.pass.share.hint', null, 'Share any achievement with your invite link.') },
+  ],
+  rotatingPerDay: 3,
+  rotating: [
+    { key: 'expedition', pts: 20, icon: 'bag', label: t('data.pass.expedition.label', null, 'Send an expedition'), hint: t('data.pass.expedition.hint', null, 'Send a party to the Dungeon or to sea.') },
+    { key: 'descent', pts: 20, icon: 'skull', label: t('data.pass.descent.label', null, 'Finish a Dungeon Descent'), hint: t('data.pass.descent.hint', null, 'Finish one Dungeon Descent run.') },
+    { key: 'pvp', pts: 20, icon: 'flame', label: t('data.pass.pvp.label', null, 'Launch a PvP raid'), hint: t('data.pass.pvp.hint', null, 'Launch one PvP raid.') },
+    { key: 'drop', pts: 20, icon: 'chest', label: t('data.pass.drop.label', null, 'Open a map chest'), hint: t('data.pass.drop.hint', null, 'Open a chest on the Hunt map.') },
+    { key: 'tasks', pts: 20, goal: 3, icon: 'scroll', label: t('data.pass.tasks.label', null, 'Claim 3 daily tasks'), hint: t('data.pass.tasks.hint', null, 'Claim 3 tasks of the daily board.') },
+    { key: 'forge', pts: 20, icon: 'hammer', label: t('data.pass.forge.label', null, 'Forge a jewel'), hint: t('data.pass.forge.hint', null, 'Start one jewel at the forge of the Expeditions.') },
+    { key: 'vigil', pts: 20, icon: 'eye', label: t('data.pass.vigil.label', null, 'Sign up for the Vigil'), hint: t('data.pass.vigil.hint', null, 'Sign up a champion for the Vigil. The free entry counts.') },
+    { key: 'react', pts: 20, icon: 'heart', label: t('data.pass.react.label', null, 'React on Discord'), hint: t('data.pass.react.hint', null, 'React to the announcement on the Discord server.') },
   ],
   target: spendBase(425_000),
   rewards: [
@@ -410,22 +422,35 @@ export function shieldWear(h, units) {
   return (units * maxShieldOf(h)) / (SHIELD_HIT.awayPerMin * SHIELD_LIFE_MIN);
 }
 
+export const SHIELD_FARM = { from: 0.5, floor: 0.5 };
+
+export function shieldFarmMult(h) {
+  if (!Number.isFinite(h?.shield)) return 1;
+  const share = Math.max(0, Math.min(1, h.shield / maxShieldOf(h)));
+  return share >= SHIELD_FARM.from ? 1 : SHIELD_FARM.floor + share * ((1 - SHIELD_FARM.floor) / SHIELD_FARM.from);
+}
+
 export const POTIONS = {
-  repair: { common: 1, uncommon: 3, rare: 6, epic: 8, legendary: 11, mythic: 15 },
+  repair: { common: 0.5, uncommon: 1.5, rare: 2.2, epic: 2.8, legendary: 3.7, mythic: 4.8 },
   repairAtPct: 90,
   firstOffPct: 50,
   healKit: 40,
   packs: [
-    { n: 50, price: 6000 },
-    { n: 125, price: 15000 },
-    { n: 250, price: 30000 },
-    { n: 500, price: 60000 },
-    { n: 1000, price: 120000 },
-    { n: 2500, price: 300000 },
+    { n: 50, price: 1500 },
+    { n: 125, price: 3750 },
+    { n: 250, price: 7500 },
+    { n: 500, price: 15000 },
+    { n: 1000, price: 30000 },
+    { n: 2500, price: 75000 },
   ],
 };
 export const REPAIR_RANGE = { min: Math.min(...Object.values(POTIONS.repair)), max: Math.max(...Object.values(POTIONS.repair)) };
 export const repairOpen = (shield, max) => shield * 100 <= max * POTIONS.repairAtPct;
+export const potRound = (n) => Math.round(n * 10) / 10;
+export const repairPotions = (h, now) => {
+  const n = POTIONS.repair[HEROES[h?.key]?.rarity];
+  return n && isMintTier(h, now) ? Math.max(0.1, potRound(n * MINT_TIER.factor)) : n;
+};
 
 export const WHEEL_PACKS = [
   { n: 1, price: 7000 },
@@ -468,18 +493,21 @@ export const PVP = {
   toRaider: BALANCE.pvp.toRaider,
   attacks: 20,
   attacksFree: 5,
+  raidPrice: 250,
   perRaid: 10,
   burst: 5,
   burstWait: 10,
+  newRulesLive: true,
   listMin: 300,
   counted: 0.1,
   countedFlat: PVP_COUNTED_FLAT_BASE,
-  again: 6,
-  relist: 24,
-  revenge: 7,
+  again: 2,
+  relist: 2,
+  revenge: 1,
+  rarityCap: { mythic: 500, legendary: 250, epic: 125, rare: 62.5, uncommon: 31.25, common: 15.625 },
   raidChance: 0.3,
   rivalDays: 14,
-  defenseReturnPct: 0.1,
+  defenseReturnPct: 0,
   defenseReturnStep: 0.01,
   defenseBand: 0.8,
   defHist: 20,
@@ -488,10 +516,10 @@ export const PVP = {
 };
 
 export const JOUST = {
-  entry: 50,
-  win: 40,
-  pool: 10,
-  perDay: 10,
+  entry: 250,
+  win: 200,
+  pool: 50,
+  perDay: 50,
   winRating: 18,
   lossRating: 14,
   floor: 900,
@@ -499,15 +527,17 @@ export const JOUST = {
   seasonDays: 14,
   hpPerDur: 4,
   rounds: 30,
+  split: [0.3, 0.18, 0.12, 0.09, 0.08, 0.07, 0.05, 0.04, 0.04, 0.03],
 };
-export const JOUST_BASE = Object.freeze({ entry: JOUST.entry, win: JOUST.win, pool: JOUST.pool, winBefore: 80 });
+export const JOUST_BASE = Object.freeze({ entry: JOUST.entry, win: JOUST.win, pool: JOUST.pool, winBefore: 80, winPreFactor: 40 });
 
 export const DUEL = {
   entry: 100,
   win: 160,
   pool: 40,
-  split: [0.5, 0.3, 0.2],
-  open: !MAINNET,
+  seasonDays: JOUST.seasonDays,
+  split: [...JOUST.split],
+  open: true,
 };
 export const DUEL_BASE = Object.freeze({ entry: DUEL.entry, win: DUEL.win, pool: DUEL.pool });
 
@@ -549,6 +579,7 @@ export const GEAR_SLOTS = {
   weapon: { label: t('data.gearSlots.weapon.label', null, 'Weapon'), place: t('data.gearSlots.weapon.place', null, 'Hand'),  icon: 'sword' },
 };
 export const GEAR_POWER = { atk: 3, def: 2, hp: 2 };
+export const EQUIP_COOL = { hours: 12 };
 export const GEAR = {
   helm: {
     common:    { name: 'Iron Cap',           atk: 0, def: 0,  hp: 1 },
@@ -585,15 +616,16 @@ export const GEAR = {
 };
 
 export const HORSES = {
-  common:    { name: t('data.horses.common', null, 'Mudlark Cob'),          atk: 1, def: 1, spd: 2, price: 5000 },
-  uncommon:  { name: t('data.horses.uncommon', null, 'Greymist Palfrey'),   atk: 2, def: 2, spd: 3, price: 12000 },
-  rare:      { name: t('data.horses.rare', null, 'Nightsteel Destrier'),    atk: 3, def: 3, spd: 4, price: 30000 },
-  epic:      { name: t('data.horses.epic', null, 'Silvermane Charger'),     atk: 4, def: 4, spd: 6, price: 80000 },
-  legendary: { name: t('data.horses.legendary', null, 'Sunfire Warhorse'),  atk: 5, def: 5, spd: 8, price: 220000 },
+  common:    { name: t('data.horses.common', null, 'Mudlark Cob'),          atk: 1, def: 1, spd: 2, farm: 0.5, price: 5000 },
+  uncommon:  { name: t('data.horses.uncommon', null, 'Greymist Palfrey'),   atk: 2, def: 2, spd: 3, farm: 1, price: 12000 },
+  rare:      { name: t('data.horses.rare', null, 'Nightsteel Destrier'),    atk: 3, def: 3, spd: 4, farm: 2, price: 30000 },
+  epic:      { name: t('data.horses.epic', null, 'Silvermane Charger'),     atk: 4, def: 4, spd: 6, farm: 3.5, price: 80000 },
+  legendary: { name: t('data.horses.legendary', null, 'Sunfire Warhorse'),  atk: 5, def: 5, spd: 8, farm: 5, price: 220000 },
 };
 export const HORSE_POWER = { atk: GEAR_POWER.atk, def: GEAR_POWER.def, spd: 1 };
 
-export const HORSE_BREED = { gen0Breeds: 5, hours: 24, feePct: 10, growHours: 24 };
+export const HORSE_BREED = { gen0Breeds: 5, hours: 24, growHours: 24, bays: 3, freeBays: 1 };
+export const HORSE_BREED_FEE = { common: 500, uncommon: 925, rare: 1650, epic: 2575, legendary: 3225 };
 
 export const HOMESTEAD = {
   summon: { cost: 2500, batches: [1, 5, 10], start: 0, cap: 100 },
@@ -786,14 +818,16 @@ export const ECONOMY = {
 };
 
 export const MARKET = {
-  rarities: ['legendary', 'mythic'],
+  rarities: ['epic', 'legendary', 'mythic'],
   tax: ECONOMY.market.teamPct,
   maxListings: 20,
-  rosterMax: 60,
   minPrice: 0.5,
   maxPrice: 5,
-  heroFloor: { epic: 150000, legendary: 500000, mythic: 1500000 },
+  heroFloor: { epic: 30000, legendary: 50000, mythic: 100000 },
+  heroFloorMint: { epic: 3000, legendary: 5000, mythic: 10000 },
   horseFloor: 500,
+  gearFloor: { common: 200, uncommon: 400, rare: 600, epic: 800, legendary: 1000, mythic: 1200 },
+  horseTrade: true,
   squireFloor: 10000,
   squireTop: 10000000,
   heroBase: { common: 6000, uncommon: 12000, rare: 25000, epic: 60000, legendary: 150000, mythic: 400000 },
@@ -806,7 +840,7 @@ export const MARKET = {
 export const heroValue = (key, level = 1, h = null) =>
   Math.round((MARKET.heroBase[HEROES[key].rarity] * mintFarmMult(h) * (1 + MARKET.levelStep * (level - 1))) / 100) * 100;
 
-export const heroListFloor = (rarity, h = null) => Math.round((MARKET.heroFloor[rarity] || 0) * mintFarmMult(h));
+export const heroListFloor = (rarity, h = null) => (isMintTier(h) ? MARKET.heroFloorMint : MARKET.heroFloor)[rarity] || 0;
 
 export const AUCTION = {
   mintMs: 24 * 3600e3,
@@ -906,7 +940,7 @@ for (const p of POTIONS.packs) livePrices(p, ['price']);
 for (const p of WHEEL_PACKS) livePrices(p, ['price']);
 livePrices(SQUIRE, ['base', 'step']);
 livePrices(FUSION.cost);
-livePrices(PVP, ['rerollCost']);
+livePrices(PVP, ['rerollCost', 'raidPrice']);
 liveIndexed(PVP, ['listMin', 'countedFlat']);
 livePayouts(PVP, ['rivalFarm']);
 livePrices(JOUST, ['entry', 'pool']);
@@ -921,8 +955,8 @@ livePrices(FORGE, ['upgrades']);
 livePrices(MARKET.heroBase);
 livePrices(MARKET.gearBase);
 livePrices(MARKET.gemBase);
-livePrices(MARKET.heroFloor);
 for (const h of Object.values(HORSES)) livePrices(h, ['price']);
+livePrices(HORSE_BREED_FEE);
 livePrices(MARKET.horseBase);
 livePrices(HOMESTEAD.summon, ['cost']);
 livePrices(AUCTION, ['minStep']);

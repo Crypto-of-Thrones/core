@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor } from '../../web/js/ledgerverify.js';
+import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor, anchorDue } from '../../web/js/ledgerverify.js';
 import { SERVER_URL, MAINNET, COT_PROGRAM_ID } from '../../web/js/buildprofile.js';
+import * as PROFILE from '../../web/js/buildprofile.js';
 
 export { checkAnchor };
 
@@ -14,12 +15,13 @@ const ACCT_RE = /^[0-9a-f]{40}$/;
 const PID_RE = /^[a-z2-7]{32}$/;
 
 export function parseArgs(argv) {
-  const o = { base: SERVER_URL, days: 400, json: false, mainnet: MAINNET, program: COT_PROGRAM_ID };
+  const o = { base: SERVER_URL, days: 400, json: false, mainnet: MAINNET, program: COT_PROGRAM_ID, memoKey: PROFILE.MEMO_ANCHOR_KEY || '' };
   const flags = { '--acct': 'acct', '--base': 'base', '--rpc': 'rpc', '--anchor-key': 'anchorKey', '--from': 'from', '--days': 'days', '--file': 'file', '--rules-ref': 'rulesRef', '--program': 'program', '--known': 'known' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
     else if (a === '--mainnet') o.mainnet = true;
+    else if (a === '--context') o.context = true;
     else if (Object.hasOwn(flags, a)) {
       if (a === '--days' || a === '--from') o.limited = true;
       if (i + 1 >= argv.length) return { error: `${a} needs a value` };
@@ -27,12 +29,14 @@ export function parseArgs(argv) {
     } else if (!a.startsWith('--') && !o.pid) o.pid = a;
     else return { error: `unknown argument ${a}` };
   }
+  if (o.file) o.limited = false;
   if (!o.pid || !PID_RE.test(o.pid)) return { error: 'the account must be its public audit id (32 characters of a-z and 2-7)' };
   if (o.acct !== undefined && !ACCT_RE.test(o.acct)) return { error: '--acct must be 40 hex characters' };
   o.days = Number(o.days);
   if (!Number.isSafeInteger(o.days) || o.days < 1) return { error: '--days must be a positive integer' };
   if (o.from && !/^\d{4}-\d{2}-\d{2}$/.test(o.from)) return { error: '--from must be YYYY-MM-DD' };
   if (o.mainnet && !o.rpc) return { error: 'mainnet mode needs --rpc: every anchor must be read on chain' };
+  if (o.mainnet && !MAINNET && o.program === COT_PROGRAM_ID) return { error: 'mainnet mode needs --program (the mainnet cot_core id in the README): this build pins the devnet program id' };
   if (o.known !== undefined) {
     const m = /^(\d+):([0-9a-f]{64})$/.exec(o.known);
     if (!m) return { error: '--known must be <seq>:<64 hex hash>' };
@@ -44,7 +48,11 @@ export function parseArgs(argv) {
 
 export function historyProblem(o, entries, head) {
   if (!entries.length) return { why: 'no entries' };
-  if (!o.limited && !o.file && entries[0].seq !== 1) return { why: `the history starts at seq ${entries[0].seq}, not at seq 1 (cut)` };
+  if (!o.limited && entries[0].seq !== 1) return { why: `the history starts at seq ${entries[0].seq}, not at seq 1 (cut)` };
+  const g = entries[0].seq === 1 && entries[0].kind === 'create' && entries[0].redacted !== true ? entries[0].data : null;
+  let genesis = null;
+  try { genesis = typeof g === 'string' ? JSON.parse(g) : g; } catch { genesis = null; }
+  if (o.acct && ACCT_RE.test(genesis?.acct ?? '') && genesis.acct !== o.acct) return { why: `seq 1 opens account ${genesis.acct}, not the --acct given` };
   if (head) {
     const at = entries.find((x) => x.seq === head.seq);
     if (entries.at(-1).seq < head.seq) return { why: `the history ends at seq ${entries.at(-1).seq}, the server head is seq ${head.seq}` };
@@ -58,6 +66,15 @@ export function historyProblem(o, entries, head) {
   return null;
 }
 
+export function knownUnchecked(o, entries) {
+  if (!o.known) return null;
+  const k = entries.find((x) => x.seq === o.known.seq);
+  if (!k) return `known entry seq ${o.known.seq} is before the downloaded window (--from or --days), not checked`;
+  if (k.redacted === true) return `known entry seq ${o.known.seq} is redacted by the public view, its hash is not recomputed`;
+  return null;
+}
+
+const RULE_CODE = ['web/js', 'web/vendor', 'server/src'];
 export function codeRef(dir = fileURLToPath(new URL('../..', import.meta.url))) {
   const manifest = path.join(dir, 'core-manifest.json');
   if (fs.existsSync(manifest)) {
@@ -65,7 +82,7 @@ export function codeRef(dir = fileURLToPath(new URL('../..', import.meta.url))) 
       const m = JSON.parse(fs.readFileSync(manifest, 'utf8'));
       if (!/^[0-9a-f]{40}$/.test(String(m.rules || ''))) return null;
       for (const [rel, want] of Object.entries(m.files || {})) {
-        if (!/^(web\/js|server\/src)\//.test(rel)) continue;
+        if (!RULE_CODE.some((p) => rel.startsWith(`${p}/`))) continue;
         if (createHash('sha256').update(fs.readFileSync(path.join(dir, rel))).digest('hex') !== want) return null;
       }
       return m.rules;
@@ -75,7 +92,7 @@ export function codeRef(dir = fileURLToPath(new URL('../..', import.meta.url))) 
   }
   try {
     const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    if (git('status', '--porcelain', '--', 'web/js', 'server/src')) return null;
+    if (git('status', '--porcelain', '--', ...RULE_CODE)) return null;
     return git('rev-parse', 'HEAD') || null;
   } catch {
     return null;
@@ -107,18 +124,23 @@ export async function download(o, { fetchFn, now, sleep }) {
   const head = await getJson(fetchFn, `${o.base}/audit/${o.pid}/head`, sleep);
   const top = head?.head?.seq || 0;
   const bySeq = new Map();
+  let problem = null;
   const stop = o.from ? Date.parse(`${o.from}T00:00:00Z`) : -Infinity;
   for (let i = 0, t = Math.floor(now / DAY_MS) * DAY_MS; i < o.days && t >= stop; i++, t -= DAY_MS) {
     const day = new Date(t).toISOString().slice(0, 10);
     for (let after = 0, pages = 0; pages < 1000; pages++) {
       const r = await getJson(fetchFn, `${o.base}/audit/${o.pid}/day/${day}${after ? `?after=${after}` : ''}`, sleep);
-      for (const e of r?.entries || []) bySeq.set(e.seq, e);
+      for (const e of r?.entries || []) {
+        if (bySeq.has(e.seq) && bySeq.get(e.seq).hash !== e.hash) problem ||= { why: `seq ${e.seq} was served with two different hashes (rewritten)` };
+        bySeq.set(e.seq, e);
+      }
       if (!Number.isSafeInteger(r?.next) || r.next <= after) break;
       after = r.next;
     }
     if (bySeq.has(1) || (top && [...bySeq.keys()].filter((s) => s <= top).length >= top)) break;
   }
-  return { entries: [...bySeq.values()].sort((a, b) => a.seq - b.seq), head: head?.head || null };
+  if (!head?.head && bySeq.size) problem ||= { why: 'the server declares no head, yet serves entries (the cut check cannot run)' };
+  return { entries: [...bySeq.values()].sort((a, b) => a.seq - b.seq), head: head?.head || null, problem };
 }
 
 const FAIL = new Set(['bad', 'fail']);
@@ -138,15 +160,19 @@ export function notFinalReasons(rows) {
   if (norule) reasons.push({ code: 'norule', count: norule });
   if (n('HIDDEN')) reasons.push({ code: 'hidden', count: n('HIDDEN') });
   if (n('WAIT')) reasons.push({ code: 'wait', count: n('WAIT') });
+  const claim = rows.filter((x) => x.steps?.claim === 'pending').length;
+  if (claim) reasons.push({ code: 'claim', count: claim });
   return reasons;
 }
 
 function reasonText(x) {
   if (x.code === 'rules') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} recorded under other rules (${x.commits.join(', ')}), rule replay not run: re-check them with the core release of those rules or --rules-ref any`;
   if (x.code === 'sig') return `${x.count} ${x.count === 1 ? 'draw' : 'draws'} checked by drand signature only: no rule replayed the outcome (a kind without a replay rule, or its public record not readable here)`;
-  if (x.code === 'norule') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} with no rule to re-run (no draw, fixed table or price): proven by the hash chain and anchor only`;
+  if (x.code === 'norule') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} with no rule to re-run (no draw, fixed table or price): covered only by the hash chain, and by the anchor when this run read it on chain`;
   if (x.code === 'hidden') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} hidden by the public view (wallets shortened or data withheld), not verified here: the account verifies them in full in its Statement`;
   if (x.code === 'anchors') return `${x.count} ${x.count === 1 ? 'anchor' : 'anchors'} not final (${x.pending} pending, ${x.unchecked} not read on chain)`;
+  if (x.code === 'claim') return `${x.count} ${x.count === 1 ? 'withdrawal' : 'withdrawals'} with no on-chain claim found yet`;
+  if (x.code === 'known') return x.why;
   return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} still waiting for a check`;
 }
 
@@ -156,41 +182,161 @@ export function rowLabel(r) {
   if (r.status === 'sig') return 'SIG';
   if (r.status === 'hidden') return 'HIDDEN';
   if (r.status !== 'ok') return 'WAIT';
+  if (r.steps.claim === 'pending') return 'CLAIM';
   return r.steps.anchor === 'ok' ? 'PASS' : r.steps.anchor === 'pending' ? 'PEND' : 'UNCHECKED';
 }
 
-export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null, now = Date.now(), head = null } = {}) {
-  let leafHidden = false;
+export const ANCHOR_LATE_SLACK_MS = 10 * 60e3;
+export const ANCHOR_LATE_FROM_EPOCH = 498735;
+
+export function blockTimeReader(rpc, fetchFn, blockTimes) {
+  return async (url, init) => {
+    const res = await fetchFn(url, init);
+    let sig = null;
+    try {
+      const q = url === rpc && typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+      if (q?.method === 'getTransaction') sig = q.params?.[0];
+    } catch { sig = null; }
+    if (typeof sig !== 'string') return res;
+    const body = await res.json();
+    const t = body?.result?.blockTime;
+    blockTimes.set(sig, Number.isSafeInteger(t) ? t : null);
+    return { ok: res.ok, status: res.status, headers: res.headers, json: async () => body };
+  };
+}
+
+export function anchorLate(m, blockTimes) {
+  const a = m?.anchor || {};
+  if ((a.mode !== 'settle' && a.mode !== 'memo') || !a.sig || !(m.epoch >= ANCHOR_LATE_FROM_EPOCH)) return null;
+  const t = blockTimes.get(a.sig);
+  if (!Number.isSafeInteger(t)) return { status: 'fail', why: 'the anchor transaction has no block time' };
+  const late = t * 1000 - (anchorDue(m.epoch) + ANCHOR_LATE_SLACK_MS);
+  return late > 0 ? { status: 'bad', why: `anchored ${Math.ceil(late / 60e3)} min after the anchoring window and its ${ANCHOR_LATE_SLACK_MS / 60e3} min slack` } : null;
+}
+
+export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null, now = Date.now(), head = null, problem = null } = {}) {
+  const leafHidden = new Set();
+  const sealed = { epochs: new Map(), leaves: [] };
+  const conflicts = new Map();
   const check = o.acct ? proofChecker(o.acct, (acct, seq) => getJson(fetchFn, `${o.base}/api/ledger/proof/${o.pid}/${seq}`)
     .then((p) => {
-      if (p?.leaf && p.leaf.seqFrom === undefined) { leafHidden = true; return null; }
+      if (p?.leaf && p.leaf.seqFrom === undefined) { leafHidden.add(seq); return null; }
+      const why = proofConflict(sealed, p);
+      if (why) conflicts.set(seq, why);
       return p?.leaf ? { ...p, acct, leaf: { ...p.leaf, acct } } : p;
     }).catch(() => null)) : undefined;
-  const merkle = check ? async (e, all) => { const r = await check(e, all); return leafHidden ? 'skip' : r; } : undefined;
-  const anchor = anchorChecker({
-    rpc: o.rpc, anchorKey: o.anchorKey, programId: o.program, mainnet: !!o.mainnet, fetchFn, now,
+  const merkle = check ? async (e, all) => {
+    const r = await check(e, all);
+    if (leafHidden.has(e.seq)) return 'skip';
+    return conflicts.has(e.seq) && r && typeof r === 'object' ? { ...r, status: 'bad', why: conflicts.get(e.seq) } : r;
+  } : undefined;
+  const blockTimes = new Map();
+  const anchorOf = anchorChecker({
+    rpc: o.rpc, anchorKey: o.anchorKey, memoKey: o.memoKey, programId: o.program, mainnet: !!o.mainnet, fetchFn: blockTimeReader(o.rpc, fetchFn, blockTimes), now,
     getEpoch: (n) => getJson(fetchFn, `${o.base}/api/ledger/tx/${n}`),
   });
-  const usdDay = (day) => getJson(fetchFn, `${o.base}/realm/index/day/${day}`);
+  const anchor = async (m, e) => {
+    if (m?.status === 'unbound') return null;
+    const r = await anchorOf(m, e);
+    return (r?.status === 'ok' && anchorLate(m, blockTimes)) || r;
+  };
+  const usdDay = usdDayReader(o, fetchFn);
   const duelLog = (match) => getJson(fetchFn, `${o.base}/duel/${encodeURIComponent(match)}/log`);
   const claimRef = o.acct && o.rpc ? { rpc: o.rpc, programId: o.program, fetchFn } : undefined;
+  const context = o.context ? recordReader(o, fetchFn) : undefined;
   const rows = [];
   const chain = await verifyChain(entries);
-  const history = historyProblem(o, entries, head);
+  const history = problem || historyProblem(o, entries, head);
   for (const e of entries) {
-    const r = await verifyEntry(e, entries, { info, merkle, anchor, rulesRef, usdDay, mainnet: !!o.mainnet, duelLog, claimRef }).catch((err) => ({ status: 'fail', why: err.message, steps: {} }));
-    const why = (r.why === 'anchor' || r.steps.anchor === 'pending' || r.steps.anchor === 'unchecked' ? `anchor ${r.anchor?.status}: ${r.anchor?.why}` : r.why)
+    let r = await verifyEntry(e, entries, { info, merkle, anchor, rulesRef, usdDay, mainnet: !!o.mainnet, duelLog, claimRef, context, ...(o.acct ? { acct: o.acct } : {}) }).catch((err) => ({ status: 'fail', why: err.message, steps: {} }));
+    if (r.anchor?.status === 'fail' && !FAIL.has(r.status)) r = { ...r, status: 'fail', why: 'anchor' };
+    const why = (r.why === 'anchor' || r.steps.anchor === 'pending' || r.steps.anchor === 'unchecked' ? `anchor ${r.anchor?.status}: ${r.anchor?.why}`
+      : r.why === 'merkle' && r.merkle?.why ? `merkle: ${r.merkle.why}` : r.why)
       || (r.merkle?.status === 'bad' ? `merkle: ${r.merkle.why}` : undefined)
+      || (r.merkle?.status === 'unbound' ? 'merkle unbound: a redacted entry lies between this entry and its leaf head, so the leaf does not prove this entry' : undefined)
       || (r.rules ? rulesHint(r.rules) : undefined);
-    const row = { seq: e.seq, kind: e.kind, status: r.status, why, epoch: r.merkle?.epoch, steps: r.steps, ...(r.rules ? { rules: r.rules } : {}) };
+    const row = { seq: e.seq, kind: e.kind, status: r.status, why, epoch: r.merkle?.epoch, steps: r.steps, ...(r.rules ? { rules: r.rules } : {}), ...(r.status === 'wait' && r.round !== undefined ? { round: r.round } : {}) };
     rows.push({ ...row, label: rowLabel(row) });
   }
   const counts = {};
   for (const x of rows) counts[x.label] = (counts[x.label] || 0) + 1;
   const ok = chain.ok && !history && entries.length > 0 && !rows.some((x) => FAIL.has(x.status));
-  const final = ok && rows.every((x) => x.label === 'PASS');
+  const known = knownUnchecked(o, entries);
+  const final = ok && !known && rows.every((x) => x.label === 'PASS');
   const inert = rows.filter((x) => x.status === 'ok' && x.steps?.rule === 'none').length;
-  return { ok, final, reasons: ok && !final ? notFinalReasons(rows) : [], chain, history, rows, counts, inert };
+  const reasons = ok && !final ? [...notFinalReasons(rows), ...(known ? [{ code: 'known', why: known }] : [])] : [];
+  return { ok, final, reasons, chain, history, rows, counts, inert };
+}
+
+export function usdDayReader(o, fetchFn) {
+  const memoOk = new Map();
+  const anchored = async (rec) => {
+    const res = await fetchFn(o.rpc, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [rec.anchorTx, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 1 }] }),
+    });
+    const tx = (await res.json())?.result;
+    if (!tx) throw new Error(`price index anchor ${rec.anchorTx} not found`);
+    const want = `cot-price-index v1 ${rec.day} ${rec.hash}`;
+    return !tx.meta?.err && (tx.meta?.logMessages || []).some((l) => typeof l === 'string' && l.includes(want));
+  };
+  return async (day) => {
+    const rec = await getJson(fetchFn, `${o.base}/realm/index/day/${day}`);
+    if (!o.rpc || !rec || typeof rec !== 'object' || typeof rec.anchorTx !== 'string' || !rec.anchorTx) return rec;
+    const key = JSON.stringify([rec.anchorTx, rec.day, rec.hash]);
+    if (!memoOk.has(key)) memoOk.set(key, anchored(rec));
+    return (await memoOk.get(key)) ? rec : null;
+  };
+}
+
+export function recordReader(o, fetchFn) {
+  const get = (p) => getJson(fetchFn, `${o.base}/api${p}`);
+  const boss = async (event) => {
+    const ev = await get(`/worldboss/${event}`);
+    for (let i = 0; ev?.more && i < 400; i++) {
+      const v = await get(`/worldboss/${event}?since=${ev.seeds.length}`);
+      if (!v?.seeds?.length) break;
+      ev.seeds = [...ev.seeds, ...v.seeds];
+      ev.beacons = [...(ev.beacons || []), ...(v.beacons || [])];
+      ev.more = v.more;
+    }
+    return ev;
+  };
+  let commits = null;
+  const commitOf = async (day) => {
+    commits ||= (async () => {
+      const byDay = new Map();
+      let after = 0;
+      for (let i = 0; i < 100; i++) {
+        const page = await get(`/ledger/realm?after=${after}&limit=1000`);
+        const list = Array.isArray(page?.entries) ? page.entries : [];
+        for (const e of list) {
+          if (e?.kind !== 'fightCommit') continue;
+          let d;
+          try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { d = null; }
+          if (Number.isSafeInteger(d?.day) && !byDay.has(d.day)) byDay.set(d.day, e);
+        }
+        if (list.length < 1000) break;
+        after = list.at(-1).seq;
+      }
+      return byDay;
+    })();
+    return (await commits).get(day) || null;
+  };
+  return async (kind, refs) => (kind === 'fightCommit' && Number.isSafeInteger(refs.day) ? commitOf(refs.day)
+    : kind === 'fightCommitProof' && Number.isSafeInteger(refs.seq) && refs.seq > 0 ? get(`/ledger/realm/proof/${refs.seq}`)
+    : kind === 'lotteryDraw' && Number.isSafeInteger(refs.day) ? get(`/lottery/${refs.day}`)
+    : kind === 'bossPrize' && /^[a-z_]{1,40}-\d{1,15}$/.test(refs.event || '') ? boss(refs.event)
+      : kind === 'vigilPrize' && /^\d{4}-\d{2}-\d{2}#[1-9](@\d{4})?$/.test(refs.fight || '') ? get(`/vigil/${refs.fight.replace('#', '-')}`)
+        : null);
+}
+
+export function recordSkipLine(o, rows) {
+  if (!o.mainnet) return null;
+  const k = rows.filter((x) => x.why === 'record not read' || x.why === 'record not available').length;
+  if (!k) return null;
+  return `NOT VERIFIED: ${k} ${k === 1 ? 'prize' : 'prizes'} with the public record not read, so the outcome was not replayed, and --mainnet requires it (pass --context; exit code 3)`;
 }
 
 export function report(o, entries, v) {
@@ -203,7 +349,7 @@ export function report(o, entries, v) {
   }
   const tally = Object.entries(v.counts).map(([k, n]) => `${n} ${k}`).join(', ') || 'no entries';
   const why = (v.reasons || []).map(reasonText).join('; ');
-  if (v.inert) lines.push(`NOTE: ${v.inert} of the passing ${v.inert === 1 ? 'entries moves' : 'entries move'} no value (no rule to re-run): proven by the hash chain and anchor, and by holding only the fields of a kind that changes nothing`);
+  if (v.inert) lines.push(`NOTE: ${v.inert} of the passing ${v.inert === 1 ? 'entries moves' : 'entries move'} no value (no rule to re-run): covered by the hash chain, by the anchor when this run read it on chain, and by holding only the fields of a kind that changes nothing`);
   lines.push(replayLine(replayTally(v.rows)));
   lines.push(`${v.ok ? (v.final ? 'PASS' : `PASS, NOT FINAL (${why || 'not every entry passed'})`) : 'FAIL'}: ${tally}`);
   const w = hiddenWarning(v.rows);
@@ -219,33 +365,78 @@ export function hiddenWarning(rows) {
 
 const noRuleRow = (x) => x.label === 'SIG' && x.why === 'no rule';
 
+const replayedRow = (x) => x.steps?.rule === 'ok' && ((x.steps.beacon && x.steps.beacon !== 'skip') || x.kind === 'duel');
+
+const waitingDrawRow = (x) => x.label === 'WAIT' && (x.round !== undefined || x.kind === 'duel');
+
+export function proofConflict(seen, p) {
+  if (!p?.closed || !Number.isSafeInteger(p.epoch)) return null;
+  const sig = typeof p.anchor?.sig === 'string' && p.anchor.sig ? p.anchor.sig : null;
+  const was = seen.epochs.get(p.epoch);
+  if (!was) seen.epochs.set(p.epoch, { root: p.root, leafCount: p.leafCount, prevHash: p.prevHash, hash: p.hash, sig });
+  else {
+    if (was.root !== p.root || was.leafCount !== p.leafCount || was.prevHash !== p.prevHash || was.hash !== p.hash) return `epoch ${p.epoch} was served with two different roots or hashes`;
+    if (sig && was.sig && sig !== was.sig) return `epoch ${p.epoch} names two different anchor transactions`;
+    was.sig ||= sig;
+  }
+  const l = p.leaf;
+  if (!l || !Number.isSafeInteger(l.seqFrom) || !Number.isSafeInteger(l.seqTo)) return null;
+  for (const x of seen.leaves) {
+    if (x.epoch === p.epoch && x.hash !== l.hash) return `epoch ${p.epoch} holds two leaves of this account`;
+    if (x.epoch !== p.epoch && l.seqFrom <= x.seqTo && x.seqFrom <= l.seqTo) return `the leaves of epochs ${x.epoch} and ${p.epoch} both cover seq ${Math.max(l.seqFrom, x.seqFrom)}`;
+  }
+  if (!seen.leaves.some((x) => x.epoch === p.epoch)) seen.leaves.push({ epoch: p.epoch, seqFrom: l.seqFrom, seqTo: l.seqTo, hash: l.hash });
+  return null;
+}
+
 export function noReplayLine(rows) {
-  const replayed = rows.filter((x) => x.steps?.rule === 'ok').length;
-  const skipped = rows.filter((x) => x.label === 'RULES' || (x.label === 'SIG' && !noRuleRow(x)));
+  const replayed = rows.filter(replayedRow).length;
+  const skipped = rows.filter((x) => x.label === 'RULES' || (x.label === 'SIG' && !noRuleRow(x)) || waitingDrawRow(x));
   if (replayed || !skipped.length) return null;
   const commits = [...new Set(skipped.filter((x) => x.rules).map((x) => x.rules))];
-  const how = commits.length
-    ? `run the verifier from the core release whose core-manifest.json "rules" is ${commits.join(' or ')}, or pass --rules-ref any to replay them with this code`
-    : 'no rule replayed any of them (signature only)';
+  const waiting = skipped.filter(waitingDrawRow).length;
+  const how = [
+    ...(commits.length ? [`run the verifier from the core release whose core-manifest.json "rules" is ${commits.join(' or ')}, or pass --rules-ref any to replay them with this code`] : []),
+    ...(waiting ? [`${waiting} still ${waiting === 1 ? 'waits' : 'wait'} for a drand round, a reveal or an act outside the downloaded days: run again later or download more days`] : []),
+  ].join('; ') || 'no rule replayed any of them (signature only)';
   return `NOT VERIFIED: 0 of ${skipped.length} ${skipped.length === 1 ? 'draw entry' : 'draw entries'} replayed, so no outcome was checked: ${how} (exit code 3)`;
 }
 
 export function replayTally(rows) {
-  const replayed = rows.filter((x) => x.steps?.rule === 'ok').length;
+  const replayed = rows.filter(replayedRow).length;
   const signatureOnly = rows.filter((x) => x.label === 'SIG' && !noRuleRow(x)).length;
   const otherRules = rows.filter((x) => x.label === 'RULES').length;
-  return { replayed, total: replayed + signatureOnly + otherRules, signatureOnly, otherRules };
+  const waiting = rows.filter(waitingDrawRow).length;
+  return { replayed, total: replayed + signatureOnly + otherRules + waiting, signatureOnly, otherRules, ...(waiting ? { waiting } : {}) };
 }
 
 export function anchorSkipLine(o, rows) {
-  if (!o.mainnet) return null;
+  const n = `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`;
   const k = rows.filter((x) => x.steps?.anchor === 'skip' || x.steps?.anchor === 'unchecked').length;
+  if (k) return `NOT VERIFIED: ${k} of ${n} had no anchor read on chain, so nothing ties them to a root the game anchored, and every anchor is required (pass --acct and --rpc, with a proof route that serves the whole leaf; exit code 3)`;
+  if (rows.length && !rows.some((x) => x.steps?.anchor === 'ok')) return `NOT VERIFIED: none of the ${n} has its anchor on chain yet (every one is still pending inside its anchoring window), so nothing was authenticated: run again once the hour is anchored (exit code 3)`;
+  return null;
+}
+
+export function hiddenValueLine(o, rows, entries) {
+  if (!o.mainnet) return null;
+  const bySeq = new Map(entries.map((e) => [e.seq, e]));
+  const k = rows.filter((x) => x.label === 'HIDDEN' && movesValue(bySeq.get(x.seq))).length;
   if (!k) return null;
-  return `NOT VERIFIED: ${k} of ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} had no anchor read on chain, and --mainnet requires every anchor (pass --acct with a proof route that serves the whole leaf; exit code 3)`;
+  return `NOT VERIFIED: ${k} hidden ${k === 1 ? 'entry moves' : 'entries move'} value (a masked amount or a nonzero delta) that the public view does not let this run check, and --mainnet requires every value checked (the account verifies it in its Statement; exit code 3)`;
+}
+
+function movesValue(e) {
+  let d = e?.data;
+  try { d = typeof d === 'string' ? JSON.parse(d) : d; } catch { return false; }
+  const delta = d?.delta;
+  if (delta === undefined || delta === null) return false;
+  if (typeof delta !== 'object') return true;
+  return Object.values(delta).some((v) => v !== 0 && v !== '0');
 }
 
 export function replayLine(t) {
-  return `replayed ${t.replayed} of ${t.total} ${t.total === 1 ? 'draw entry' : 'draw entries'} (${t.signatureOnly} signature only, ${t.otherRules} other rules)`;
+  return `replayed ${t.replayed} of ${t.total} ${t.total === 1 ? 'draw entry' : 'draw entries'} (${t.signatureOnly} signature only, ${t.otherRules} other rules${t.waiting ? `, ${t.waiting} waiting` : ''})`;
 }
 
 export async function main(argv, deps = {}) {
@@ -253,27 +444,30 @@ export async function main(argv, deps = {}) {
   const fetchFn = deps.fetchFn || ((...a) => globalThis.fetch(...a));
   const o = parseArgs(argv);
   if (o.error) {
-    out(`error: ${o.error}\nusage: node tools/verify/verify.mjs <pid> [--acct ACCT] [--base URL] [--rpc URL] [--anchor-key PUBKEY] [--mainnet] [--program ID] [--known SEQ:HASH] [--from YYYY-MM-DD] [--days N] [--file entries.json] [--json]\n  --mainnet requires every anchor read on chain: a pass that skipped any anchor (no --acct) exits 3, NOT VERIFIED`);
+    out(`error: ${o.error}\nusage: node tools/verify/verify.mjs <pid> [--acct ACCT] [--base URL] [--rpc URL] [--anchor-key PUBKEY] [--mainnet] [--program ID] [--known SEQ:HASH] [--from YYYY-MM-DD] [--days N] [--file entries.json] [--context] [--json]\n  every anchor must be read on chain: a pass that skipped any anchor (no --acct or no --rpc), or read none, exits 3, NOT VERIFIED\n  --mainnet also exits 3 on a hidden entry that moves value\n  --context reads the public Lottery, World Boss and Vigil records the prizes replay from (required by --mainnet)`);
     return 2;
   }
   const now = deps.now ?? Date.now();
   let entries;
   let head = null;
+  let problem = null;
   try {
     if (o.file) entries = JSON.parse(fs.readFileSync(o.file, 'utf8'));
-    else ({ entries, head } = await download(o, { fetchFn, now }));
+    else ({ entries, head, problem } = await download(o, { fetchFn, now }));
   } catch (err) {
     out(`error: could not read the ledger: ${err.message}`);
     return 2;
   }
   const rulesRef = o.rulesRef ?? (deps.rulesRef !== undefined ? deps.rulesRef : codeRef());
-  const v = await verifyAccount(o, entries, { fetchFn, info: deps.info, rulesRef, now, head });
+  const v = await verifyAccount(o, entries, { fetchFn, info: deps.info, rulesRef, now, head, problem });
   const warning = hiddenWarning(v.rows);
   const noReplay = v.ok ? noReplayLine(v.rows) : null;
   const anchorSkip = v.ok ? anchorSkipLine(o, v.rows) : null;
-  out(o.json ? JSON.stringify({ pid: o.pid, ok: v.ok, final: v.final, reasons: v.reasons, ...(warning ? { warning } : {}), ...(noReplay ? { noReplay } : {}), ...(anchorSkip ? { anchorSkip } : {}), replay: replayTally(v.rows), chain: v.chain, history: v.history, counts: v.counts, inert: v.inert, entries: v.rows }, null, 2)
-    : `${report(o, entries, v)}${noReplay ? `\n${noReplay}` : ''}${anchorSkip ? `\n${anchorSkip}` : ''}`);
-  return v.ok ? (noReplay || anchorSkip ? 3 : 0) : 1;
+  const recordSkip = v.ok ? recordSkipLine(o, v.rows) : null;
+  const hiddenValue = v.ok ? hiddenValueLine(o, v.rows, entries) : null;
+  out(o.json ? JSON.stringify({ pid: o.pid, ok: v.ok, final: v.final, reasons: v.reasons, ...(warning ? { warning } : {}), ...(noReplay ? { noReplay } : {}), ...(anchorSkip ? { anchorSkip } : {}), ...(recordSkip ? { recordSkip } : {}), ...(hiddenValue ? { hiddenValue } : {}), replay: replayTally(v.rows), chain: v.chain, history: v.history, counts: v.counts, inert: v.inert, entries: v.rows }, null, 2)
+    : `${report(o, entries, v)}${noReplay ? `\n${noReplay}` : ''}${anchorSkip ? `\n${anchorSkip}` : ''}${recordSkip ? `\n${recordSkip}` : ''}${hiddenValue ? `\n${hiddenValue}` : ''}`);
+  return v.ok ? (noReplay || anchorSkip || recordSkip || hiddenValue ? 3 : 0) : 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) process.exitCode = await main(process.argv.slice(2));

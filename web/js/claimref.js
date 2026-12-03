@@ -1,6 +1,8 @@
 import { sha256, toHex, utf8, ledgerRefOf, LEDGER_REF_SALT_FROM } from './net.js';
 
 const CLAIM_KIND = /^(withdraw|withdrawEarly)$/;
+const BASE_PER_MILLI = 1000n;
+const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const DATA_PREFIX = 'Program data: ';
 const INVOKE_RE = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[\d+\]$/;
@@ -35,9 +37,52 @@ export async function claimedEvents(logs, programId) {
     let b;
     try { b = Uint8Array.from(atob(line.slice(DATA_PREFIX.length)), (c) => c.charCodeAt(0)); } catch { continue; }
     if (b.length !== CLAIMED_LEN || toHex(b.slice(0, 8)) !== claimedDisc) continue;
-    out.push({ player: base58(b.slice(8, 40)), lotsHash: toHex(b.slice(64, 96)), ledgerRef: toHex(b.slice(96, 128)), nonce: u64le(b, 128).toString() });
+    out.push({
+      player: base58(b.slice(8, 40)), gross: u64le(b, 40).toString(), fee: u64le(b, 48).toString(), net: u64le(b, 56).toString(),
+      lotsHash: toHex(b.slice(64, 96)), ledgerRef: toHex(b.slice(96, 128)), nonce: u64le(b, 128).toString(),
+    });
   }
   return out;
+}
+
+export function payoutOf(r) {
+  const v = r?.voucher ?? r ?? {};
+  const base = (m) => (Number.isSafeInteger(m) && m >= 0 ? BigInt(m) * BASE_PER_MILLI : null);
+  const gross = base(v.amount);
+  const fee = base(v.fee);
+  return gross === null || fee === null || fee > gross ? null : { gross, fee, net: gross - fee };
+}
+
+export function claimPays(claim, r) {
+  const p = payoutOf(r);
+  return !!p && claim.gross === String(p.gross) && claim.fee === String(p.fee) && claim.net === String(p.net) && claim.lotsHash === r.lotsHash;
+}
+
+export function bridgePays(tx, id, wallet, net) {
+  if (!tx || tx.meta?.err || typeof id !== 'string' || !id) return false;
+  const memo = `cot-bridge:${id}`;
+  const want = `Program log: Memo (len ${utf8(memo).length}): "${memo}"`;
+  const stack = [];
+  let memoSeen = false;
+  for (const line of Array.isArray(tx.meta?.logMessages) ? tx.meta.logMessages : []) {
+    if (typeof line !== 'string') continue;
+    let m;
+    if ((m = INVOKE_RE.exec(line))) { stack.push(m[1]); continue; }
+    if ((m = EXIT_RE.exec(line))) { stack.pop(); continue; }
+    if (line === want && stack[stack.length - 1] === MEMO_PROGRAM) memoSeen = true;
+  }
+  if (!memoSeen) return false;
+  const delta = new Map();
+  const add = (list, sign) => {
+    for (const b of Array.isArray(list) ? list : []) {
+      if (b?.owner !== wallet || typeof b.mint !== 'string' || !/^\d+$/.test(b.uiTokenAmount?.amount ?? '')) continue;
+      delta.set(b.mint, (delta.get(b.mint) || 0n) + sign * BigInt(b.uiTokenAmount.amount));
+    }
+  };
+  add(tx.meta.postTokenBalances, 1n);
+  add(tx.meta.preTokenBalances, -1n);
+  const moved = [...delta.values()].filter((x) => x !== 0n);
+  return moved.length === 1 && moved[0] === net;
 }
 
 async function rpcCall(o, method, params) {
@@ -46,13 +91,14 @@ async function rpcCall(o, method, params) {
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
   const j = await res.json();
-  if (j?.error) throw new Error(`rpc ${method}: ${j.error.message || 'error'}`);
+  if (j?.error) throw Object.assign(new Error(`rpc ${method}: ${j.error.message || 'error'}`), { code: j.error.code });
   return j?.result ?? null;
 }
 
-const txOf = (o, sig) => rpcCall(o, 'getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]);
+const txOf = (o, sig) => rpcCall(o, 'getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 1 }]);
+const TX_VERSION_UNSUPPORTED = -32015;
 
-async function findClaim(o, wallet, nonce, ref, ts) {
+async function findPaid(o, wallet, ts, match) {
   let before;
   for (let page = 0; page < SCAN_PAGES; page++) {
     const list = await rpcCall(o, 'getSignaturesForAddress', [wallet, { commitment: 'confirmed', limit: 1000, ...(before ? { before } : {}) }]);
@@ -61,19 +107,40 @@ async function findClaim(o, wallet, nonce, ref, ts) {
       before = s.signature;
       if (Number.isSafeInteger(s.blockTime) && s.blockTime * 1000 < ts) return null;
       if (s.err || (Number.isSafeInteger(s.blockTime) && s.blockTime * 1000 > ts + SCAN_MS)) continue;
-      const tx = await txOf(o, s.signature);
-      const hit = (await claimedEvents(tx?.meta?.logMessages, o.programId)).find((c) => c.nonce === nonce && c.player === wallet && c.ledgerRef === ref);
-      if (hit && !tx.meta?.err) return hit;
+      let tx;
+      try { tx = await txOf(o, s.signature); } catch (err) { if (err?.code === TX_VERSION_UNSUPPORTED) continue; throw err; }
+      if (!tx || tx.meta?.err) continue;
+      const hit = await match(tx);
+      if (hit) return hit;
     }
     if (list.length < 1000) return null;
   }
   return null;
 }
 
+const findClaim = (o, wallet, nonce, ref, ts) => findPaid(o, wallet, ts, async (tx) =>
+  (await claimedEvents(tx.meta?.logMessages, o.programId)).find((c) => c.nonce === nonce && c.player === wallet && c.ledgerRef === ref) || null);
+
+async function checkBridge(e, d, o) {
+  const r = d.refs;
+  const sig = o.sigOf ? await o.sigOf(d.actionId) : undefined;
+  const pays = (tx) => { const p = payoutOf(r); return !!p && bridgePays(tx, d.actionId, r.to, p.net); };
+  if (sig) {
+    const tx = await txOf(o, sig);
+    if (!tx) return 'fail';
+    return tx.transaction?.signatures?.[0] === sig && pays(tx) ? 'ok' : 'bad';
+  }
+  if (sig === undefined && typeof r.to === 'string') return (await findPaid(o, r.to, e.ts, (tx) => pays(tx))) ? 'ok' : 'pending';
+  return 'pending';
+}
+
 export async function checkClaimRef(e, d, o = {}) {
   const r = d?.refs || {};
-  if (!CLAIM_KIND.test(e.kind) || r.bridge || !o.rpc || !o.programId) return null;
-  if (r.ledgerSalt === undefined && e.ts >= LEDGER_REF_SALT_FROM) return 'bad';
+  if (!CLAIM_KIND.test(e.kind) || !o.rpc || !o.programId) return null;
+  if (r.bridge) {
+    try { return await checkBridge(e, d, o); } catch { return 'fail'; }
+  }
+  if (r.ledgerSalt == null && e.ts >= LEDGER_REF_SALT_FROM) return 'bad';
   let ref;
   try { ref = await ledgerRefOf(e.hash, r.ledgerSalt ?? null); } catch { return 'bad'; }
   const nonce = String(r.nonce);
@@ -90,7 +157,7 @@ export async function checkClaimRef(e, d, o = {}) {
       claim = await findClaim(o, r.to, nonce, ref, e.ts);
     }
     if (!claim) return 'pending';
-    return claim.ledgerRef === ref && claim.player === r.to && claim.nonce === nonce ? 'ok' : 'bad';
+    return claim.ledgerRef === ref && claim.player === r.to && claim.nonce === nonce && claimPays(claim, r) ? 'ok' : 'bad';
   } catch {
     return 'fail';
   }
