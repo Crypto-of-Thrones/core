@@ -29,6 +29,14 @@ const BOSS_RULES = {
   potPct: 80,
   fill: 15 * 60,
   reg: 30 * 60,
+  reg24: 24 * 3600,
+  fightMin: 90 * 60,
+  hpLords: 20,
+  hpLords2: 30,
+  killMin: 60,
+  killCut: 0.85,
+  hitPct: 0.00022,
+  armor2: 150,
   roomMin: 5,
   guestEvery: 30,
   lone: 1,
@@ -194,7 +202,14 @@ export const stepsOf = (w) => Math.max(1, Math.floor((w.end - w.start) / 1000 / 
 
 export const WB_REG_FROM = 1796252400000;
 
-export const regSteps = (w) => (w && w.start >= WB_REG_FROM ? Math.min(Math.round(WORLD_BOSS.reg / WORLD_BOSS.step), Math.floor(stepsOf(w) / 4)) : 0);
+export const regSteps = (w) => {
+  if (!w || w.start < WB_REG_FROM) return 0;
+  const old = Math.min(Math.round(WORLD_BOSS.reg / WORLD_BOSS.step), Math.floor(stepsOf(w) / 4));
+  if (w.start < WB_REG24_FROM) return old;
+  return Math.min(Math.round(WORLD_BOSS.reg24 / WORLD_BOSS.step), Math.max(old, stepsOf(w) - Math.round(WORLD_BOSS.fightMin / WORLD_BOSS.step)));
+};
+
+export const WB_REG24_FROM = Date.UTC(2026, 11, 5, 18);
 
 export const regClosed = (f, w) => regSteps(w) > 0 && f.step >= regSteps(w);
 
@@ -307,10 +322,18 @@ export function roomScore(tiers, tier) {
   return s;
 }
 
-export function hurtOf(hero, s, mult, roll) {
-  const base = WORLD_BOSS.hit * mult * s * Math.sqrt(hero.hp / WORLD_BOSS.hurtRef) * (WORLD_BOSS.armor / (WORLD_BOSS.armor + hero.def));
+export function hurtOf(hero, s, mult, roll, v2 = false) {
+  const base = v2
+    ? hero.hp * WORLD_BOSS.hitPct * mult * s * (WORLD_BOSS.armor2 / (WORLD_BOSS.armor2 + hero.def))
+    : WORLD_BOSS.hit * mult * s * Math.sqrt(hero.hp / WORLD_BOSS.hurtRef) * (WORLD_BOSS.armor / (WORLD_BOSS.armor + hero.def));
   return Math.min(hero.hp * WORLD_BOSS.hurtCap, base * (0.8 + roll * 0.4));
 }
+
+export const WB_FIGHT2_FROM = Date.UTC(2026, 11, 5, 6);
+
+export const fight2 = (w) => !!w && w.start >= WB_FIGHT2_FROM;
+
+export const hpLordsOf = (w) => (fight2(w) ? WORLD_BOSS.hpLords2 : WORLD_BOSS.hpLords);
 
 export function createFight(w, joins = [], maxHp = null, { rivals = true, room = w.room || null, book = null } = {}) {
   if (book) { rivals = false; room = null; joins = []; }
@@ -318,6 +341,7 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
   const hosts = rivals ? rivalHosts(w, field) : new Map();
   const max = maxHp ?? bossHp(w);
   const reg = regSteps(w);
+  const v2 = fight2(w);
   const newRoom = (kind = 'public', extra = {}) => ({ alive: 0, lords: new Set(), tiers: TIERS.map(() => 0), kind, code: null, host: null, created: 0, startAt: kind === 'public' && reg ? reg : null, started: kind === 'public' && !reg, cancelled: false, expired: false, size: 0, hard: 1, pending: [], blocked: new Set(), ...extra });
   const f = {
     step: 0, hp: max, max, phase: 0, killStep: null, last: null, fees: 0,
@@ -541,7 +565,7 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
     if (f.killStep != null) return;
     for (let i = live.length - 1; i >= 0; i--) {
       const hero = live[i];
-      const hurt = hurtOf(hero, s, hitMult * f.rooms[hero.room].hard, rng());
+      const hurt = hurtOf(hero, s, hitMult * f.rooms[hero.room].hard, rng(), v2);
       hero.hurt = Math.min(hurt, hero.hp - hero.taken);
       hero.taken += hurt;
       if (hero.taken < hero.hp) continue;
@@ -582,7 +606,9 @@ export function bossHp(w) {
   if (hpCache.has(key)) return hpCache.get(key);
   const steps = stepsOf(w);
   const reg = regSteps(w);
-  const target = reg + Math.max(1, Math.round((steps - reg) * WORLD_BOSS.killAt));
+  const target = reg + Math.max(1, fight2(w)
+    ? Math.min(Math.round((WORLD_BOSS.killMin * 60) / WORLD_BOSS.step), Math.round((steps - reg) * WORLD_BOSS.killCut))
+    : Math.round((steps - reg) * WORLD_BOSS.killAt));
   let hp = createFight(w, [], Infinity, { room: null }).advance(target).total();
   if (reg) {
     let lo = 1;
@@ -604,6 +630,10 @@ export function bossHp(w) {
   hpCache.set(key, hp);
   return hp;
 }
+
+export const scaledHp = (w, lords) => Math.max(1, Math.round((bossHp(w) / WORLD_BOSS.rivals) * lords));
+
+export const openHp = (w) => (regSteps(w) ? scaledHp(w, hpLordsOf(w)) : bossHp(w));
 
 export function splitPrize(pool, rows) {
   const out = new Map();
@@ -638,10 +668,15 @@ export function eventPot(w, f, fund = null) {
   const fees = f.feeBooked + (f.fees - f.feesBooked) * WORLD_BOSS.roomFee;
   const paid = counted.reduce((t, l) => t + (l.entry ?? WORLD_BOSS.entry), 0) + fees;
   const toPot = Math.floor((paid * WORLD_BOSS.potPct) / 100);
-  const pool = events + toPot;
-  const bonus = f.killStep != null ? Math.floor((pool * WORLD_BOSS.killBonusPct) / 100) : 0;
-  return { fund: base, events, entries, rooms: f.fees, paid, toPot, burned: paid - toPot, pool, bonus, total: pool + bonus };
+  const cap = w.start >= WB_POOL_CAP_FROM ? WB_POOL_CAP : Infinity;
+  const share = Math.min(events, cap);
+  const pool = share + toPot;
+  const bonus = f.killStep != null ? Math.min(Math.floor((pool * WORLD_BOSS.killBonusPct) / 100), cap - share) : 0;
+  return { fund: base, events: share, entries, rooms: f.fees, paid, toPot, burned: paid - toPot, pool, bonus, total: pool + bonus };
 }
+
+export const WB_POOL_CAP = 10000;
+export const WB_POOL_CAP_FROM = Date.UTC(2026, 11, 5);
 
 export const medalCuts = (n) => ({ gold: Math.max(1, Math.ceil((n * WORLD_BOSS.goldPct) / 100)), silver: Math.max(1, Math.ceil((n * WORLD_BOSS.silverPct) / 100)) });
 

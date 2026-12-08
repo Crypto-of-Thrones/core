@@ -1,9 +1,9 @@
-import { CASTLES, HEROES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult } from './data.js';
+import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER } from './data.js';
 import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
 import { REALM_LIVE } from './realmlive.js';
-import { restFedSec, starvingAt } from './homestead.js';
+import { restFedSec, starvingAt, hungerBarMs } from './homestead.js';
 import { horseFarmMap } from './horses.js';
 import { huntSpan, ruleRateOf, restStep, squirePass, squireModeOf, castleRankOf, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
 
@@ -14,6 +14,10 @@ export const FORGIVE_UNTIL = Date.UTC(2026, 10, 23, 3);
 export const FORGIVE_REVEAL_UNTIL = FORGIVE_UNTIL + 60 * 3600e3;
 
 export const HUNGER_HUNT_FROM = Date.UTC(2026, 10, 27);
+
+export const MINT_NO_E_FROM = Date.UTC(2026, 11, 4, 21);
+
+export const mintNoEAt = (from) => from >= MINT_NO_E_FROM && from < MINT_TIER.convertAt;
 
 export const LIVE_FLOOR_UNTIL = Date.UTC(2026, 10, 13, 12);
 
@@ -68,6 +72,7 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, au
     ...(squire && squireFarm ? { castleFarm: true } : {}),
     ...(squire && squireKill ? { squireKill: true } : {}),
     ...(hunger ? { hungerHunt: true } : {}),
+    ...(mintNoEAt(from) ? { mintNoE: true } : {}),
     oilUntil: live && Number.isFinite(oilUntil) ? oilUntil : 0,
     lots: (lots || []).filter((l) => l && l.pool === 'farm').map((l) => ({ pool: 'farm', amount: l.amount, at: l.at })),
     heroes: heroes.map((h) => withHorseFarm(mintConvert(heroSnap(h), from), horseFarm)),
@@ -146,6 +151,8 @@ export function runLeg(input, heroes = null, tap = null) {
   const starve = hunger && input.hungerHunt === true;
   const castleRank = input.castleRarity === true ? castleRankOf(input.castleFarm === true ? 'farm' : 'rarity') : null;
   const shieldPay = input.shieldFarm === true ? shieldFarmMult : () => 1;
+  const legE = input.realm?.emission ?? 1;
+  const mintPay = input.mintNoE === true && legE > 0 ? (h) => (legMintMult(h) < 1 ? 1 / legE : 1) : () => 1;
   const oilUntil = live ? input.oilUntil || 0 : 0;
   const oil = OIL_PAY / 1000;
   const farmDays = farmDaysOf(input);
@@ -163,7 +170,7 @@ export function runLeg(input, heroes = null, tap = null) {
         return stake;
       };
       return {
-        ...(input.paid === 0 ? { paid: 0 } : {}), share: PACE_DEFAULT, rate: (h) => ruleRateOf(h, stakeNow() * castlePay * (horseMult.get(h.id) || 1)) * shieldPay(h) * (at < oilUntil ? oil : 1),
+        ...(input.paid === 0 ? { paid: 0 } : {}), share: PACE_DEFAULT, rate: (h) => ruleRateOf(h, stakeNow() * castlePay * (horseMult.get(h.id) || 1)) * shieldPay(h) * mintPay(h) * (at < oilUntil ? oil : 1),
         rest: (dt) => { restStep(part, dt, { castle, autoSend, keep, hunger, now: at, starve, castleRank }); at += dt * 1000; },
         ...(starve ? { fed: (h, dt) => restFedSec(h, true, at, dt) } : {}),
         squire: input.squire ? () => {
@@ -270,11 +277,12 @@ function legsWhy(refs) {
     if (leg.farmDays !== undefined && !farmDaysKnown(leg.farmDays)) return 'farmDays';
     if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
     if (leg.hunger === true && leg.hungerHunt !== true && !(leg.from < HUNGER_HUNT_FROM)) return 'hunger';
+    if (leg.mintNoE !== undefined && (leg.mintNoE !== true || !mintNoEAt(leg.from))) return 'mintNoE';
   }
   return null;
 }
 
-export function legHeroesBad(heroes) {
+export function legHeroesBad(heroes, from) {
   if (!Array.isArray(heroes)) return false;
   const ids = new Set();
   for (const h of heroes) {
@@ -285,9 +293,14 @@ export function legHeroesBad(heroes) {
     if (h.level > LEVEL_MAX[HEROES[h.key].rarity]) return true;
     if (h.shield !== undefined && h.shield > maxShieldOf(h)) return true;
     if (h.since !== undefined && !Number.isFinite(h.since)) return true;
+    if (h.horseFarm !== undefined && !Object.values(HORSES).some((x) => x.farm === h.horseFarm)) return true;
+    if (h.fedUntil !== undefined && !(Number.isFinite(h.fedUntil) && Number.isFinite(from) && h.fedUntil <= from + FED_AHEAD_MS())) return true;
   }
   return false;
 }
+
+export const FED_SLACK_MS = 3600e3;
+export const FED_AHEAD_MS = () => Math.max(24 * 3600e3, hungerBarMs()) + FED_SLACK_MS;
 
 export const FARM_TABLE0_UNTIL = Date.UTC(2026, 10, 20, 16);
 export const isFarmDaysTable0 = (days) => !!days && typeof days === 'object' && Object.keys(RECORDED_FARM_DAYS[0]).every((k) => days[k] === RECORDED_FARM_DAYS[0][k]);

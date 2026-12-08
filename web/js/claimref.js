@@ -3,6 +3,10 @@ import { sha256, toHex, utf8, ledgerRefOf, LEDGER_REF_SALT_FROM } from './net.js
 const CLAIM_KIND = /^(withdraw|withdrawEarly)$/;
 const BASE_PER_MILLI = 1000n;
 const MEMO_PROGRAM = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+export const BRIDGE_MINTS = Object.freeze([
+  '5kqi4kDq56H9UfHq14jXtmy189zpyxaYdXCQ4qHvDtHW',
+  'mV92ShXVh6bkMceVHmfamDBXt53VgqUjAtpF3nAJGVb',
+]);
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const DATA_PREFIX = 'Program data: ';
 const INVOKE_RE = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[\d+\]$/;
@@ -58,7 +62,7 @@ export function claimPays(claim, r) {
   return !!p && claim.gross === String(p.gross) && claim.fee === String(p.fee) && claim.net === String(p.net) && claim.lotsHash === r.lotsHash;
 }
 
-export function bridgePays(tx, id, wallet, net) {
+export function bridgePays(tx, id, wallet, net, from = null) {
   if (!tx || tx.meta?.err || typeof id !== 'string' || !id) return false;
   const memo = `cot-bridge:${id}`;
   const want = `Program log: Memo (len ${utf8(memo).length}): "${memo}"`;
@@ -81,8 +85,24 @@ export function bridgePays(tx, id, wallet, net) {
   };
   add(tx.meta.postTokenBalances, 1n);
   add(tx.meta.preTokenBalances, -1n);
-  const moved = [...delta.values()].filter((x) => x !== 0n);
-  return moved.length === 1 && moved[0] === net;
+  const moved = [...delta].filter(([, x]) => x !== 0n);
+  if (moved.length !== 1 || moved[0][1] !== net) return false;
+  const mint = moved[0][0];
+  if (!BRIDGE_MINTS.includes(mint)) return false;
+  const perAccount = new Map();
+  const addAcct = (list, sign) => {
+    for (const b of Array.isArray(list) ? list : []) {
+      if (b?.mint !== mint || !Number.isInteger(b.accountIndex) || !/^\d+$/.test(b.uiTokenAmount?.amount ?? '')) continue;
+      perAccount.set(b.accountIndex, (perAccount.get(b.accountIndex) || 0n) + sign * BigInt(b.uiTokenAmount.amount));
+    }
+  };
+  addAcct(tx.meta.postTokenBalances, 1n);
+  addAcct(tx.meta.preTokenBalances, -1n);
+  const debited = [...perAccount].filter(([, x]) => x < 0n);
+  if (debited.length !== 1 || debited[0][1] !== -net) return false;
+  if (from == null) return true;
+  const keys = [...(tx.transaction?.message?.accountKeys || []), ...(tx.meta.loadedAddresses?.writable || []), ...(tx.meta.loadedAddresses?.readonly || [])];
+  return keys[debited[0][0]] === from;
 }
 
 async function rpcCall(o, method, params) {
@@ -124,7 +144,7 @@ const findClaim = (o, wallet, nonce, ref, ts) => findPaid(o, wallet, ts, async (
 async function checkBridge(e, d, o) {
   const r = d.refs;
   const sig = o.sigOf ? await o.sigOf(d.actionId) : undefined;
-  const pays = (tx) => { const p = payoutOf(r); return !!p && bridgePays(tx, d.actionId, r.to, p.net); };
+  const pays = (tx) => { const p = payoutOf(r); return !!p && bridgePays(tx, d.actionId, r.to, p.net, o.bridgeFrom ?? null); };
   if (sig) {
     const tx = await txOf(o, sig);
     if (!tx) return 'fail';

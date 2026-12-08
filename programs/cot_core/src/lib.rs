@@ -24,6 +24,8 @@
 
 
 
+
+
 use anchor_lang::prelude::*;
 
 pub mod constants;
@@ -83,8 +85,8 @@ solana_security_txt::security_txt! {
     policy: "https://cot.gg/security",
     preferred_languages: "pt,en",
     source_code: "https://github.com/Crypto-of-Thrones/core",
-    source_release: "feat/mock-ui-5713f7f64",
-    source_revision: "5713f7f64e5ee457c4c26bfd5c97416a4a87f318",
+    source_release: "v0.1.11",
+    source_revision: "b0757e3a9f97d6bba24954d728236934d418f713",
 
     auditors: "None yet: external audit pending"
 }
@@ -187,5 +189,40 @@ pub mod cot_core {
 
     pub fn reanchor_ledger_head(ctx: Context<ReanchorLedgerHead>, args: ReanchorArgs) -> Result<()> {
         reanchor_ledger_head_handler(ctx, args)
+    }
+
+
+
+
+
+
+
+    pub fn open_sol_auction(ctx: Context<OpenSolAuction>, auction_id: u64, args: OpenSolAuctionArgs) -> Result<()> {
+        open_sol_auction_handler(ctx, auction_id, args)
+    }
+
+
+
+    pub fn bid_sol(ctx: Context<BidSol>, amount: u64) -> Result<()> {
+        bid_sol_handler(ctx, amount)
+    }
+
+
+
+
+    pub fn settle_sol(ctx: Context<SettleSol>) -> Result<()> {
+        settle_sol_handler(ctx)
+    }
+
+
+
+    pub fn expire_sol_auction(ctx: Context<ExpireSolAuction>) -> Result<()> {
+        expire_sol_auction_handler(ctx)
+    }
+
+
+
+    pub fn cancel_sol_auction(ctx: Context<CancelSolAuction>) -> Result<()> {
+        cancel_sol_auction_handler(ctx)
     }
 }

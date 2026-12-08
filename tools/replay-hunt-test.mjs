@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEROES, PVP, CASTLES, FARM, FARM_ROI } from '../web/js/data.js';
+import { HEROES, PVP, CASTLES, FARM, FARM_ROI, heroOpen } from '../web/js/data.js';
 import { maxEnergyOf } from '../web/js/hunt.js';
-import { maxShieldOf } from '../web/js/data.js';
+import { maxShieldOf, MINT_TIER } from '../web/js/data.js';
 import { spreadOf, LIVE_FLOOR, HUNT_MULT } from '../web/js/huntsim.js';
 import { auditEntryHash, GENESIS } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
 import { REALM_LIVE } from '../web/js/realmlive.js';
-import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM } from '../web/js/huntengine.js';
+import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM } from '../web/js/huntengine.js';
 import { replayInput } from './replay-hunt.mjs';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -18,7 +18,7 @@ const test = async (name, fn) => { await fn(); n++; console.log('ok', name); };
 
 const HOUR = 3600e3;
 const T0 = 1_762_000_000_000 - (1_762_000_000_000 % HOUR);
-const keys = Object.keys(HEROES);
+const keys = Object.keys(HEROES).filter(heroOpen);
 function roster(fed = false) {
   if (fed) return roster().map((h) => ({ ...h, fedUntil: T0 + 2 * HOUR }));
   return Array.from({ length: 12 }, (_, i) => {
@@ -105,6 +105,29 @@ await test('CRY-866 castleRarity: recorded on every new leg, replays the same wa
   const a = replayHour({ v: ENGINE_V, legs: [rec] });
   assert.ok(a.gross > 0);
   assert.deepEqual(replayHour({ v: ENGINE_V, legs: [JSON.parse(JSON.stringify(rec))] }), a, 'deterministic replay');
+});
+
+await test('CRY-1099 mintNoE: from MINT_NO_E_FROM a Mint 2,000 tier mercenary farms without E, the old tier keeps it', () => {
+  const T1 = MINT_NO_E_FROM;
+  const fed = (x) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: T1 + 2 * HOUR })) });
+  const opts = { live: false, ...RULES, oilUntil: 0, lots: [], realm: { emission: 0.5, index: 1 } };
+  const rec = fed(legInput(roster(), T1, T1 + HOUR, opts));
+  assert.equal(rec.mintNoE, true, 'recorded from the cut');
+  assert.equal(legInput(roster(), T1 - HOUR, T1, opts).mintNoE, undefined, 'never before it');
+  const mint = (r) => ({ ...r, heroes: r.heroes.map((h) => ({ ...h, mint: 2 })) });
+  const old = (r) => { const x = { ...r }; delete x.mintNoE; return x; };
+  const gross = (r) => replayHour({ v: ENGINE_V, legs: [r] }).gross;
+  assert.ok(gross(rec) > 0);
+  assert.equal(gross(rec), gross(old(rec)), 'the old tier keeps E');
+  const ratio = gross(mint(rec)) / gross(old(mint(rec)));
+  assert.ok(Math.abs(ratio - 2) < 0.02, `the Mint 2,000 tier pays 1 / E more (ratio ${ratio})`);
+  const hourOf = (l) => ({ from: l.from, to: l.to, engine: { v: ENGINE_V, legs: [l] } });
+  assert.equal(checkHour(hourOf({ ...rec, from: T1 - HOUR, to: T1 }), PVP.share).why, 'mintNoE', 'refused on an older leg');
+  assert.notEqual(checkHour(hourOf(rec), PVP.share).why, 'mintNoE');
+  const C = MINT_TIER.convertAt;
+  assert.equal(legInput(roster(), C - HOUR, C, opts).mintNoE, true, 'still recorded just before the conversion');
+  assert.equal(legInput(roster(), C, C + HOUR, opts).mintNoE, undefined, 'never from the conversion on');
+  assert.equal(checkHour(hourOf({ ...rec, from: C, to: C + HOUR }), PVP.share).why, 'mintNoE', 'refused from the conversion on');
 });
 
 await test('CRY-1041 castleFarm: recorded only with a Squire on the farm per day focus, replays the same way twice', () => {
@@ -452,7 +475,7 @@ await test('VH2-H1: an hour whose spread was not checked (no draw, no fixed fact
   assert.equal((await cli(await revealEntry(refsOf(h.one, replayHour(h.one), spreadOf(u0))))).code, 3);
   const fixed = await cli(refsOf(h.one, replayHour(h.one), HUNT_MULT, { fixed: true }));
   assert.equal(fixed.code, 0, fixed.text);
-  assert.match(fixed.text, /^OK$/m);
+  assert.match(fixed.text, /^OK: hunt math replayed\. This does NOT authenticate the ledger \(signatures, anchors, hash chain\): run tools\/verify\/verify\.mjs \(with --mainnet\) for that\.$/m);
 });
 
 await test('VH2-H2: a Fight Hour row is not checked here, so the hour is not OK', async () => {

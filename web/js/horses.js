@@ -42,6 +42,7 @@ export function breedFields(x) {
   if (Number.isSafeInteger(x?.bred) && x.bred > 0 && x.bred <= 99) y.bred = x.bred;
   if (Number.isSafeInteger(x?.grown) && x.grown > 0) y.grown = x.grown;
   if (isCoat(x?.coat)) y.coat = x.coat;
+  if (Number.isSafeInteger(x?.level) && x.level > 1 && x.level <= 99) y.level = x.level;
   Object.assign(y, kinFields(x));
   return y;
 }

@@ -133,4 +133,31 @@ pub enum CotError {
     SettleWindowCapExceeded,
     #[msg("Epoch is before the first epoch the ledger head accepts")]
     EpochBeforeLedgerStart,
+
+
+
+    #[msg("Auction id must equal the next id of the auction house")]
+    AuctionIdMismatch,
+    #[msg("Auction opening bid, start or end is out of bounds")]
+    InvalidAuctionParams,
+    #[msg("Auction has not started yet")]
+    AuctionNotStarted,
+    #[msg("Auction has ended")]
+    AuctionEnded,
+    #[msg("Auction has not ended yet")]
+    AuctionNotEnded,
+    #[msg("Bid is below the opening bid or the highest bid plus the minimum raise")]
+    BidTooLow,
+    #[msg("Previous bidder account does not match the auction leader")]
+    PreviousBidderMismatch,
+    #[msg("Signer is not the auction winner")]
+    NotAuctionWinner,
+    #[msg("The winner's claim window has closed")]
+    ClaimWindowClosed,
+    #[msg("The winner's claim window is still open")]
+    ClaimWindowOpen,
+    #[msg("Signer is neither the settler nor the admin")]
+    NotSettlerOrAdmin,
+    #[msg("Auction escrow holds less than its rent, highest bid and stranded refunds")]
+    EscrowShort,
 }

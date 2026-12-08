@@ -47,6 +47,118 @@
       "args": []
     },
     {
+      "name": "bid_sol",
+      "discriminator": [
+        111,
+        148,
+        12,
+        118,
+        216,
+        85,
+        109,
+        76
+      ],
+      "accounts": [
+        {
+          "name": "bidder",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "auction",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "auction.id",
+                "account": "SolAuction"
+              }
+            ]
+          }
+        },
+        {
+          "name": "previous_bidder",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "cancel_nonce",
       "discriminator": [
         75,
@@ -130,6 +242,115 @@
           }
         }
       ]
+    },
+    {
+      "name": "cancel_sol_auction",
+      "discriminator": [
+        48,
+        94,
+        138,
+        230,
+        89,
+        229,
+        202,
+        37
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "auction",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "auction.id",
+                "account": "SolAuction"
+              }
+            ]
+          }
+        },
+        {
+          "name": "leader",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "treasury_sol",
+          "writable": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": []
     },
     {
       "name": "claim_with_voucher",
@@ -283,6 +504,111 @@
           }
         }
       ]
+    },
+    {
+      "name": "expire_sol_auction",
+      "discriminator": [
+        110,
+        91,
+        232,
+        57,
+        109,
+        207,
+        34,
+        82
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "auction",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "auction.id",
+                "account": "SolAuction"
+              }
+            ]
+          }
+        },
+        {
+          "name": "leader",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "treasury_sol",
+          "writable": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": []
     },
     {
       "name": "fund_vault",
@@ -662,6 +988,123 @@
           "type": {
             "defined": {
               "name": "InitializeParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_sol_auction",
+      "discriminator": [
+        154,
+        22,
+        57,
+        55,
+        35,
+        107,
+        137,
+        135
+      ],
+      "accounts": [
+        {
+          "name": "settler",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "auction",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "auction_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "auction_id",
+          "type": "u64"
+        },
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "OpenSolAuctionArgs"
             }
           }
         }
@@ -1139,6 +1582,110 @@
       ]
     },
     {
+      "name": "settle_sol",
+      "discriminator": [
+        37,
+        38,
+        244,
+        86,
+        65,
+        195,
+        153,
+        30
+      ],
+      "accounts": [
+        {
+          "name": "winner",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110,
+                  95,
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "auction",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  108,
+                  95,
+                  97,
+                  117,
+                  99,
+                  116,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "auction.id",
+                "account": "SolAuction"
+              }
+            ]
+          }
+        },
+        {
+          "name": "treasury_sol",
+          "writable": true,
+          "relations": [
+            "config"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "spend",
       "discriminator": [
         242,
@@ -1489,6 +2036,32 @@
         244,
         195
       ]
+    },
+    {
+      "name": "SolAuction",
+      "discriminator": [
+        116,
+        145,
+        95,
+        0,
+        228,
+        144,
+        98,
+        99
+      ]
+    },
+    {
+      "name": "SolAuctionHouse",
+      "discriminator": [
+        205,
+        19,
+        74,
+        100,
+        243,
+        24,
+        13,
+        30
+      ]
     }
   ],
   "events": [
@@ -1607,6 +2180,84 @@
         241,
         79,
         175
+      ]
+    },
+    {
+      "name": "SolAuctionCancelled",
+      "discriminator": [
+        82,
+        7,
+        177,
+        141,
+        252,
+        58,
+        92,
+        52
+      ]
+    },
+    {
+      "name": "SolAuctionExpired",
+      "discriminator": [
+        40,
+        128,
+        198,
+        130,
+        92,
+        172,
+        231,
+        192
+      ]
+    },
+    {
+      "name": "SolAuctionOpened",
+      "discriminator": [
+        220,
+        219,
+        155,
+        239,
+        69,
+        166,
+        205,
+        89
+      ]
+    },
+    {
+      "name": "SolAuctionSettled",
+      "discriminator": [
+        1,
+        139,
+        105,
+        186,
+        162,
+        135,
+        74,
+        13
+      ]
+    },
+    {
+      "name": "SolBidPlaced",
+      "discriminator": [
+        185,
+        71,
+        20,
+        220,
+        54,
+        49,
+        172,
+        164
+      ]
+    },
+    {
+      "name": "SolBidRefunded",
+      "discriminator": [
+        199,
+        68,
+        61,
+        57,
+        117,
+        35,
+        15,
+        216
       ]
     },
     {
@@ -1919,6 +2570,66 @@
       "code": 6053,
       "name": "EpochBeforeLedgerStart",
       "msg": "Epoch is before the first epoch the ledger head accepts"
+    },
+    {
+      "code": 6054,
+      "name": "AuctionIdMismatch",
+      "msg": "Auction id must equal the next id of the auction house"
+    },
+    {
+      "code": 6055,
+      "name": "InvalidAuctionParams",
+      "msg": "Auction opening bid, start or end is out of bounds"
+    },
+    {
+      "code": 6056,
+      "name": "AuctionNotStarted",
+      "msg": "Auction has not started yet"
+    },
+    {
+      "code": 6057,
+      "name": "AuctionEnded",
+      "msg": "Auction has ended"
+    },
+    {
+      "code": 6058,
+      "name": "AuctionNotEnded",
+      "msg": "Auction has not ended yet"
+    },
+    {
+      "code": 6059,
+      "name": "BidTooLow",
+      "msg": "Bid is below the opening bid or the highest bid plus the minimum raise"
+    },
+    {
+      "code": 6060,
+      "name": "PreviousBidderMismatch",
+      "msg": "Previous bidder account does not match the auction leader"
+    },
+    {
+      "code": 6061,
+      "name": "NotAuctionWinner",
+      "msg": "Signer is not the auction winner"
+    },
+    {
+      "code": 6062,
+      "name": "ClaimWindowClosed",
+      "msg": "The winner's claim window has closed"
+    },
+    {
+      "code": 6063,
+      "name": "ClaimWindowOpen",
+      "msg": "The winner's claim window is still open"
+    },
+    {
+      "code": 6064,
+      "name": "NotSettlerOrAdmin",
+      "msg": "Signer is neither the settler nor the admin"
+    },
+    {
+      "code": 6065,
+      "name": "EscrowShort",
+      "msg": "Auction escrow holds less than its rent, highest bid and stranded refunds"
     }
   ],
   "types": [
@@ -2696,6 +3407,35 @@
       }
     },
     {
+      "name": "OpenSolAuctionArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "run_ref",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "min_bid",
+            "type": "u64"
+          },
+          {
+            "name": "start_ts",
+            "type": "i64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
       "name": "PauseChanged",
       "type": {
         "kind": "struct",
@@ -2933,6 +3673,334 @@
                 "name": "SettleAmounts"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolAuction",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "run_ref",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "min_bid",
+            "type": "u64"
+          },
+          {
+            "name": "start_ts",
+            "type": "i64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "orig_end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "leader",
+            "type": "pubkey"
+          },
+          {
+            "name": "leader_amount",
+            "type": "u64"
+          },
+          {
+            "name": "bid_count",
+            "type": "u64"
+          },
+          {
+            "name": "stranded_lamports",
+            "type": "u64"
+          },
+          {
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolAuctionCancelled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "by",
+            "type": "pubkey"
+          },
+          {
+            "name": "leader",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "to_treasury",
+            "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolAuctionExpired",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "leader",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "forfeit",
+            "type": "u64"
+          },
+          {
+            "name": "to_treasury",
+            "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolAuctionHouse",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "type": "u8"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "next_id",
+            "type": "u64"
+          },
+          {
+            "name": "total_settled",
+            "type": "u64"
+          },
+          {
+            "name": "total_forfeited",
+            "type": "u64"
+          },
+          {
+            "name": "total_refunded",
+            "type": "u64"
+          },
+          {
+            "name": "total_stranded",
+            "type": "u64"
+          },
+          {
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolAuctionOpened",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "run_ref",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "opener",
+            "type": "pubkey"
+          },
+          {
+            "name": "min_bid",
+            "type": "u64"
+          },
+          {
+            "name": "start_ts",
+            "type": "i64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolAuctionSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "winner",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "rest",
+            "type": "u64"
+          },
+          {
+            "name": "treasury_sol",
+            "type": "pubkey"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolBidPlaced",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "bidder",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "paid",
+            "type": "u64"
+          },
+          {
+            "name": "previous_leader",
+            "type": "pubkey"
+          },
+          {
+            "name": "previous_amount",
+            "type": "u64"
+          },
+          {
+            "name": "end_ts",
+            "type": "i64"
+          },
+          {
+            "name": "bid_count",
+            "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SolBidRefunded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "id",
+            "type": "u64"
+          },
+          {
+            "name": "bidder",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "reason",
+            "type": "u8"
+          },
+          {
+            "name": "stranded",
+            "type": "bool"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }

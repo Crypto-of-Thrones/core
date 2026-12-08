@@ -30,9 +30,9 @@ export const FARM_ROI = {
   lockPct: 70,
   lockFeePct: 50,
   fromX: 1.5,
-  kneeX: 1.75,
+  kneeX: 1.6,
   kneePct: 47.5,
-  toX: 2,
+  toX: 1.7,
   capPct: 95,
   solWeightPct: 100,
   vaultPct: 50,
@@ -203,7 +203,16 @@ export const HEROES = {
   wildling:  { name: 'Coldland Scout',   title: t('data.heroes.wildling.title', null, 'Tracker of the Fells'), house: 'free',   rarity: 'uncommon',  stats: { pow: 4, spd: 4, sta: 5, bmb: 2, rng: 2 } },
   woodsman:  { name: 'Hedge Woodsman',   title: t('data.heroes.woodsman.title', null, 'Axe for Hire'), house: 'free',   rarity: 'common',    stats: { pow: 4, spd: 3, sta: 4, bmb: 1, rng: 1 } },
   maren:     { name: 'Vorna Rimewrack',  title: t('data.heroes.maren.title', null, 'Rimecaller of the Abyss'), house: 'kraken', rarity: 'mythic', stats: { pow: 8, spd: 9, sta: 9, bmb: 3, rng: 4 } },
+  stoneward: { name: 'Hulgar Stoneward', title: t('data.heroes.stoneward.title', null, 'The Living Bulwark'), house: 'wolf', rarity: 'mythic', auctionOnly: true, stats: { pow: 9, spd: 8, sta: 10, bmb: 3, rng: 3 } },
+  stormfletch: { name: 'Caelith Stormfletch', title: t('data.heroes.stormfletch.title', null, 'The Thunder Archer'), house: 'lion', rarity: 'mythic', auctionOnly: true, stats: { pow: 9, spd: 8, sta: 9, bmb: 3, rng: 4 } },
+  brightmantle: { name: 'Orren Brightmantle', title: t('data.heroes.brightmantle.title', null, 'The Dawn Conjurer'), house: 'free', rarity: 'mythic', auctionOnly: true, stats: { pow: 9, spd: 9, sta: 9, bmb: 3, rng: 3 } },
 };
+
+export const heroOpen = (key) => !HEROES[key].auctionOnly;
+
+export const heroPool = (rarity) => Object.keys(HEROES).filter((k) => HEROES[k].rarity === rarity && heroOpen(k));
+
+export const OPEN_HERO_KEYS = Object.keys(HEROES).filter(heroOpen);
 
 export const HERO_LORE = {
   kael: t('data.heroes.kael.lore', null, 'Has walked the frozen border so long the snow knows his step.'),
@@ -224,6 +233,9 @@ export const HERO_LORE = {
   wildling: t('data.heroes.wildling.lore', null, 'Reads tracks in the snow the way scholars read letters.'),
   woodsman: t('data.heroes.woodsman.lore', null, 'Fells trees by day and foes by night, at the same fair price.'),
   maren: t('data.heroes.maren.lore', null, 'She froze a kraken mid-strike and left it in the ice as a warning.'),
+  stoneward: t('data.heroes.stoneward.lore', null, 'Planted his shield in a mountain pass once, and the pass still has not moved.'),
+  stormfletch: t('data.heroes.stormfletch.lore', null, 'Fletches her arrows with stormcloud and hears them land a mile away.'),
+  brightmantle: t('data.heroes.brightmantle.lore', null, 'Folds the first light of morning into a spell and lets it go at noon.'),
 };
 
 export const SKILLS = {
@@ -431,7 +443,7 @@ export function shieldFarmMult(h) {
 }
 
 export const POTIONS = {
-  repair: { common: 0.5, uncommon: 1.5, rare: 2.2, epic: 2.8, legendary: 3.7, mythic: 4.8 },
+  repair: { common: 1, uncommon: 3, rare: 4.4, epic: 5.6, legendary: 7.4, mythic: 9.6 },
   repairAtPct: 90,
   firstOffPct: 50,
   healKit: 40,
@@ -494,6 +506,7 @@ export const PVP = {
   attacks: 20,
   attacksFree: 5,
   raidPrice: 250,
+  raidSale: false,
   perRaid: 10,
   burst: 5,
   burstWait: 10,
@@ -532,9 +545,9 @@ export const JOUST = {
 export const JOUST_BASE = Object.freeze({ entry: JOUST.entry, win: JOUST.win, pool: JOUST.pool, winBefore: 80, winPreFactor: 40 });
 
 export const DUEL = {
-  entry: 100,
-  win: 160,
-  pool: 40,
+  entry: 0,
+  win: 0,
+  pool: 0,
   seasonDays: JOUST.seasonDays,
   split: [...JOUST.split],
   open: true,
@@ -587,7 +600,7 @@ export const GEAR = {
     rare:      { name: 'Bluesteel Helm',     atk: 0, def: 3,  hp: 3 },
     epic:      { name: 'Runebound Helm',     atk: 0, def: 4,  hp: 4 },
     legendary: { name: 'Sunforged Helm',     atk: 0, def: 5,  hp: 5 },
-    mythic:    { name: 'Dragonbone Helm',    atk: 0, def: 6, hp: 6 },
+    mythic:    { name: 'Dragonbone Helm',    atk: 0, def: 10, hp: 10 },
   },
   armour: {
     common:    { name: 'Padded Gambeson',    atk: 0, def: 1,  hp: 1 },
@@ -595,7 +608,7 @@ export const GEAR = {
     rare:      { name: 'Bluesteel Cuirass',  atk: 0, def: 3,  hp: 3 },
     epic:      { name: 'Runebound Plate',    atk: 0, def: 4, hp: 4 },
     legendary: { name: 'Sunforged Plate',    atk: 0, def: 5, hp: 5 },
-    mythic:    { name: 'Dragonbone Carapace', atk: 0, def: 6, hp: 6 },
+    mythic:    { name: 'Dragonbone Carapace', atk: 0, def: 10, hp: 10 },
   },
   boots: {
     common:    { name: 'Leather Boots',      atk: 0, def: 1,  hp: 0 },
@@ -603,7 +616,7 @@ export const GEAR = {
     rare:      { name: 'Bluesteel Sabatons', atk: 3, def: 3,  hp: 0 },
     epic:      { name: 'Runebound Striders', atk: 4, def: 4,  hp: 0 },
     legendary: { name: 'Sunforged Treads',   atk: 5, def: 5, hp: 0 },
-    mythic:    { name: 'Dragonbone Stompers', atk: 6, def: 6, hp: 0 },
+    mythic:    { name: 'Dragonbone Stompers', atk: 10, def: 10, hp: 0 },
   },
   weapon: {
     common:    { name: 'Iron Shortsword',    atk: 1,  def: 0, hp: 0 },
@@ -611,7 +624,7 @@ export const GEAR = {
     rare:      { name: 'Bluesteel Blade',    atk: 3,  def: 0, hp: 0 },
     epic:      { name: 'Runebound Sword',    atk: 4, def: 0, hp: 0 },
     legendary: { name: 'Sunforged Greatblade', atk: 5, def: 0, hp: 0 },
-    mythic:    { name: 'Dragonbone Reaver',  atk: 6, def: 0, hp: 0 },
+    mythic:    { name: 'Dragonbone Reaver',  atk: 10, def: 0, hp: 0 },
   },
 };
 
@@ -749,28 +762,28 @@ export const JEWELRY = {
     rare:      { name: 'Tidepearl Amulet',    atk: 0, def: 0, hp: 3 },
     epic:      { name: 'Stormglass Talisman', atk: 0, def: 0, hp: 4 },
     legendary: { name: 'Emberheart Amulet',   atk: 0, def: 0, hp: 5 },
-    mythic:    { name: 'Krakeneye Ward',      atk: 0, def: 0, hp: 6 },
+    mythic:    { name: 'Krakeneye Ward',      atk: 0, def: 0, hp: 10 },
   },
   earring: {
     common:    { name: 'Brine Drops',         atk: 0, def: 0, hp: 1 },
     rare:      { name: 'Pearl Studs',         atk: 3, def: 0, hp: 3 },
     epic:      { name: 'Storm Hoops',         atk: 4, def: 0, hp: 4 },
     legendary: { name: 'Ember Drops',         atk: 5, def: 0, hp: 5 },
-    mythic:    { name: 'Krakeneye Earrings',  atk: 6, def: 0, hp: 6 },
+    mythic:    { name: 'Krakeneye Earrings',  atk: 10, def: 0, hp: 10 },
   },
   ring: {
     common:    { name: 'Brine Band',          atk: 1,  def: 0, hp: 0 },
     rare:      { name: 'Pearl Signet',        atk: 3,  def: 0, hp: 0 },
     epic:      { name: 'Stormglass Ring',     atk: 4,  def: 0, hp: 0 },
     legendary: { name: 'Emberheart Ring',     atk: 5,  def: 0, hp: 0 },
-    mythic:    { name: 'Krakeneye Seal',      atk: 6, def: 0, hp: 0 },
+    mythic:    { name: 'Krakeneye Seal',      atk: 10, def: 0, hp: 0 },
   },
   necklace: {
     common:    { name: 'Brine Cord',          atk: 0, def: 1,  hp: 0 },
     rare:      { name: 'Pearl Strand',        atk: 0, def: 3,  hp: 0 },
     epic:      { name: 'Stormglass Chain',    atk: 0, def: 4,  hp: 0 },
     legendary: { name: 'Emberheart Torc',     atk: 0, def: 5, hp: 0 },
-    mythic:    { name: 'Krakeneye Collar',    atk: 0, def: 6, hp: 0 },
+    mythic:    { name: 'Krakeneye Collar',    atk: 0, def: 10, hp: 0 },
   },
 };
 
@@ -813,7 +826,7 @@ export const ECONOMY = {
       potion: { curve: [[5, 72000], [10.25, 173430], [20.3, 440673], [40.6, 1178050], [80, 3456000]], ticks: [5, 10, 20, 40, 80], log: true },
     },
   },
-  market: { teamPct: 10, buysPerDay: 0 },
+  market: { teamPct: 20, buysPerDay: 0 },
   dev: { coins: 500, kills: 500 },
 };
 
@@ -828,7 +841,7 @@ export const MARKET = {
   horseFloor: 500,
   gearFloor: { common: 200, uncommon: 400, rare: 600, epic: 800, legendary: 1000, mythic: 1200 },
   horseTrade: true,
-  squireFloor: 10000,
+  squireFloorPct: 0.8,
   squireTop: 10000000,
   heroBase: { common: 6000, uncommon: 12000, rare: 25000, epic: 60000, legendary: 150000, mythic: 400000 },
   levelStep: 0.25,
@@ -930,6 +943,21 @@ export const HUNT_STAKE = Object.freeze({
   halfDays: 20,
   halfPct: 50,
   removeHoldMs: 24 * 3600e3,
+});
+
+export const HERO_STAKE = Object.freeze({
+  days: 15,
+  tiers: Object.freeze([
+    Object.freeze({ usd: 100, bonus: 5 }),
+    Object.freeze({ usd: 200, bonus: 10 }),
+    Object.freeze({ usd: 300, bonus: 15 }),
+    Object.freeze({ usd: 500, bonus: 20 }),
+  ]),
+});
+
+export const STAKE_USD = Object.freeze({
+  mint: Object.freeze([1, 2, 3, 4, 5].map((n) => Object.freeze({ n, usd: 100 * n }))),
+  potion: Object.freeze([[5, 50], [10, 100], [20, 150], [40, 200], [80, 250]].map(([n, usd]) => Object.freeze({ n, usd }))),
 });
 
 liveIndexed(WITHDRAW, ['hold']);

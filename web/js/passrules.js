@@ -150,6 +150,7 @@ export const EARLY_KINDS = Object.freeze(new Set(['boat']));
 export const earlyReward = (items) => (items || []).some((it) => EARLY_KINDS.has(it.kind));
 
 export function rewardState(rec, n, track) {
+  if (!Number.isSafeInteger(n) || !TRACKS.includes(track)) return 'none';
   const items = rewardOf(n, track);
   if (!items) return 'none';
   if (rec.claimed[track].includes(n)) return 'claimed';

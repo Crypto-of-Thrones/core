@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { langOf, scanSource, base58Length } from './lib.mjs';
 
@@ -47,6 +48,10 @@ const INVISIBLE = charClass([
   [0xad], [0x200b, 0x200f], [0x202a, 0x202e], [0x2060, 0x2064], [0x2066, 0x2069], [0xfeff],
   [0xa0], [0x1680], [0x2000, 0x200a], [0x202f], [0x205f], [0x3000], [0xe0000, 0xe007f],
 ]);
+
+const sha256 = (s) => createHash('sha256').update(s).digest('hex');
+
+const isPinned = (file, line) => Boolean(file) && (CONFIG.pinnedLines || []).some((p) => p.file === file && p.sha256 === sha256(line));
 
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 << 20, ...opts });
 const tryRun = (cmd, args, opts) => { try { return run(cmd, args, opts).trim(); } catch { return ''; } };
@@ -124,9 +129,10 @@ export class Guard {
 
   add(rule, where) { this.findings.push(`${rule} ${where}`); }
 
-  text(text, where, { vendor = false } = {}) {
+  text(text, where, { vendor = false, file = '' } = {}) {
     const lines = text.split('\n');
     lines.forEach((line, k) => {
+      if (isPinned(file, line)) return;
       const at = `${where}:${k + 1}`;
       if (this.denyRe && this.denyRe.test(line.toLowerCase())) this.add('identity', at);
       if (LOCAL_PATHS.some((p) => line.includes(p))) this.add('local-path', at);
@@ -181,7 +187,8 @@ export class Guard {
     this.text(rel, `${rel} (path)`);
     if (this.binary(buf, rel)) return;
     const src = buf.toString('utf8');
-    this.text(src, rel, { vendor: CONFIG.vendor.some((v) => rel.replace(/^[0-9a-f]{12}:/, '').startsWith(v)) });
+    const file = rel.replace(/^[0-9a-f]{12}:/, '');
+    this.text(src, rel, { vendor: CONFIG.vendor.some((v) => file.startsWith(v)), file });
     this.comments(src, rel);
   }
 

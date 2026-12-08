@@ -153,4 +153,56 @@ pub const MAX_VOUCHER_TTL_SECS: i64 = SECONDS_PER_DAY;
 
 
 
+
+
+
+
+
+pub const SOL_AUCTION_HOUSE_SEED: &[u8] = b"sol_auction_house";
+
+
+
+
+
+pub const SOL_AUCTION_SEED: &[u8] = b"sol_auction";
+
+
+pub const SOL_AUCTION_VERSION: u8 = 1;
+
+
+
+pub const SOL_AUCTION_MIN_STEP_LAMPORTS: u64 = 10_000_000;
+
+
+
+
+pub const SOL_AUCTION_STEP_BPS: u64 = 500;
+
+
+
+
+pub const SOL_AUCTION_EXTEND_SECS: i64 = 120;
+pub const SOL_AUCTION_EXTEND_CAP_SECS: i64 = 1_800;
+
+
+
+pub const SOL_AUCTION_CLAIM_SECS: i64 = SECONDS_PER_DAY;
+
+
+
+
+pub const SOL_AUCTION_FORFEIT_BPS: u64 = 1_000;
+
+
+
+
+
+pub const SOL_AUCTION_MIN_LEN_SECS: i64 = 3_600;
+pub const SOL_AUCTION_MAX_LEN_SECS: i64 = 7 * SECONDS_PER_DAY;
+pub const SOL_AUCTION_MAX_AHEAD_SECS: i64 = 30 * SECONDS_PER_DAY;
+pub const SOL_AUCTION_START_SKEW_SECS: i64 = 600;
+
+
+
+
 pub const REQUIRE_NO_FREEZE_AUTHORITY: bool = true;

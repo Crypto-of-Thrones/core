@@ -8,15 +8,36 @@ export const DUEL_SCENE = Object.freeze({
   view: Object.freeze({ w: 720, h: 375, top: 528 }),
 });
 
-export const DUEL_QUEUE = Object.freeze({ timeoutMs: 60 * 60e3, pairDay: 3 });
+export const DUEL_QUEUE = Object.freeze({ timeoutMs: 60 * 60e3, pairDay: 3, perDay: 10 });
 
 const DAY_MS = 24 * 3600e3;
 
 export const duelDay = (now) => Math.floor(now / DAY_MS);
 
-export const duelSeason = (now) => Math.floor(duelDay(now) / DUEL.seasonDays);
+export const DUEL_RESET_DAY = 20792;
+const RESET_SEASON = Math.floor((DUEL_RESET_DAY - 1) / DUEL.seasonDays) + 1;
 
-export const seasonEnd = (season) => (season + 1) * DUEL.seasonDays * DAY_MS;
+export const DUEL_POOL_TO_REWARDS_SEASON = RESET_SEASON - 1;
+
+export function duelSeason(now) {
+  const day = duelDay(now);
+  return day < DUEL_RESET_DAY ? Math.floor(day / DUEL.seasonDays) : RESET_SEASON + Math.floor((day - DUEL_RESET_DAY) / DUEL.seasonDays);
+}
+
+export function seasonEnd(season) {
+  if (season < RESET_SEASON) return Math.min((season + 1) * DUEL.seasonDays, DUEL_RESET_DAY) * DAY_MS;
+  return (DUEL_RESET_DAY + (season - RESET_SEASON + 1) * DUEL.seasonDays) * DAY_MS;
+}
+
+export const DUEL_DAILY = Object.freeze({ prizes: Object.freeze([1000, 500, 250]), fund: 'events' });
+
+export const DAY_BOARD = 'duelDay';
+
+export const duelDayEnd = (day) => (day + 1) * DAY_MS;
+
+export const DUEL_DAILY_FROM_DAY = DUEL_RESET_DAY;
+
+export const dayPrizeOf = (place, day) => (Number.isInteger(place) && place >= 1 && !(day < DUEL_DAILY_FROM_DAY) ? DUEL_DAILY.prizes[place - 1] || 0 : 0);
 
 export const duelPower = (f) => Math.round(fieldPower(f));
 

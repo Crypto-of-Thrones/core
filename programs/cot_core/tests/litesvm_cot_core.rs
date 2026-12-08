@@ -2306,3 +2306,572 @@ fn reanchor_sets_where_a_fresh_chain_starts() {
     let head: LedgerHead = read(&env.svm, &env.ledger_head());
     assert_eq!((head.epochs_settled, head.last_epoch), (2, start));
 }
+
+
+
+
+
+use cot_core::events::{
+    SolAuctionCancelled, SolAuctionExpired, SolAuctionOpened, SolAuctionSettled, SolBidPlaced, SolBidRefunded,
+};
+use cot_core::state::{SolAuction, SolAuctionHouse};
+
+const RUN_REF: [u8; 32] = [0x5a; 32];
+
+fn house_pda() -> Pubkey {
+    pda(&[SOL_AUCTION_HOUSE_SEED])
+}
+
+fn auction_pda(id: u64) -> Pubkey {
+    pda(&[SOL_AUCTION_SEED, &id.to_le_bytes()])
+}
+
+fn system_pk() -> Pubkey {
+    to_pk(&addr(SYSTEM_PROGRAM))
+}
+
+impl Env {
+
+
+    fn fee_payer(&mut self) -> Keypair {
+        let k = Keypair::new();
+        self.svm.airdrop(&k.pubkey(), 10 * SOL).unwrap();
+        k
+    }
+
+    fn bidder(&mut self) -> Keypair {
+        let k = Keypair::new();
+        self.svm.airdrop(&k.pubkey(), 100 * SOL).unwrap();
+        k
+    }
+
+    fn next_auction_id(&self) -> u64 {
+        match self.svm.get_account(&to_addr(&house_pda())) {
+            Some(_) => read::<SolAuctionHouse>(&self.svm, &house_pda()).next_id,
+            None => 0,
+        }
+    }
+
+    fn open_auction_ix(&self, by: &Pubkey, id: u64, min_bid: u64, start_ts: i64, end_ts: i64) -> Instruction {
+        ix(
+            cot_core::accounts::OpenSolAuction {
+                settler: *by,
+                config: self.config,
+                house: house_pda(),
+                auction: auction_pda(id),
+                system_program: system_pk(),
+            },
+            cot_core::instruction::OpenSolAuction {
+                auction_id: id,
+                args: cot_core::OpenSolAuctionArgs { run_ref: RUN_REF, min_bid, start_ts, end_ts },
+            },
+        )
+    }
+
+
+    fn open_auction(&mut self, min_bid: u64, len: i64) -> u64 {
+        let id = self.next_auction_id();
+        let now = self.now();
+        let s = self.settler.insecure_clone();
+        let i = self.open_auction_ix(&pk_of(&s), id, min_bid, now, now + len);
+        self.send(&[i], &s, &[]).expect("open auction");
+        id
+    }
+
+    fn bid_ix(&self, id: u64, bidder: &Pubkey, prev: Option<Pubkey>, amount: u64) -> Instruction {
+        ix(
+            cot_core::accounts::BidSol {
+                bidder: *bidder,
+                config: self.config,
+                house: house_pda(),
+                auction: auction_pda(id),
+                previous_bidder: prev,
+                system_program: system_pk(),
+            },
+            cot_core::instruction::BidSol { amount },
+        )
+    }
+
+    fn bid(&mut self, id: u64, bidder: &Keypair, prev: Option<Pubkey>, amount: u64) -> Result<Vec<String>, String> {
+        let fp = self.fee_payer();
+        let i = self.bid_ix(id, &pk_of(bidder), prev, amount);
+        self.send_logs(&[i], &fp, &[bidder])
+    }
+
+    fn settle_sol(&mut self, id: u64, winner: &Keypair) -> Result<Vec<String>, String> {
+        let fp = self.fee_payer();
+        let i = ix(
+            cot_core::accounts::SettleSol {
+                winner: pk_of(winner),
+                config: self.config,
+                house: house_pda(),
+                auction: auction_pda(id),
+                treasury_sol: pk_of(&self.treasury_sol),
+            },
+            cot_core::instruction::SettleSol {},
+        );
+        self.send_logs(&[i], &fp, &[winner])
+    }
+
+    fn expire_auction(&mut self, id: u64, leader: Option<Pubkey>) -> Result<Vec<String>, String> {
+        let fp = self.fee_payer();
+        let i = ix(
+            cot_core::accounts::ExpireSolAuction {
+                config: self.config,
+                house: house_pda(),
+                auction: auction_pda(id),
+                leader,
+                treasury_sol: pk_of(&self.treasury_sol),
+            },
+            cot_core::instruction::ExpireSolAuction {},
+        );
+        self.send_logs(&[i], &fp, &[])
+    }
+
+    fn cancel_auction(&mut self, id: u64, by: &Keypair, leader: Option<Pubkey>) -> Result<Vec<String>, String> {
+        let fp = self.fee_payer();
+        let i = ix(
+            cot_core::accounts::CancelSolAuction {
+                authority: pk_of(by),
+                config: self.config,
+                house: house_pda(),
+                auction: auction_pda(id),
+                leader,
+                treasury_sol: pk_of(&self.treasury_sol),
+            },
+            cot_core::instruction::CancelSolAuction {},
+        );
+        self.send_logs(&[i], &fp, &[by])
+    }
+
+    fn auction(&self, id: u64) -> SolAuction {
+        read(&self.svm, &auction_pda(id))
+    }
+
+    fn house(&self) -> SolAuctionHouse {
+        read(&self.svm, &house_pda())
+    }
+}
+
+#[test]
+fn sol_auction_first_bid_then_outbid_refunds_in_the_same_instruction() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    assert_eq!(id, 0);
+    let esc = auction_pda(id);
+    let rent = lamports(&env.svm, &esc);
+    let a = env.auction(id);
+    assert_eq!((a.min_bid, a.leader, a.leader_amount, a.run_ref), (SOL, Pubkey::default(), 0, RUN_REF));
+    assert_eq!(a.end_ts, a.orig_end_ts);
+
+
+    let alice = env.bidder();
+    let bob = env.bidder();
+    let (a0, b0) = (lamports(&env.svm, &pk_of(&alice)), lamports(&env.svm, &pk_of(&bob)));
+    let logs = env.bid(id, &alice, None, SOL).unwrap();
+    assert_eq!(lamports(&env.svm, &pk_of(&alice)), a0 - SOL);
+    assert_eq!(lamports(&env.svm, &esc), rent + SOL);
+    let ev = events::<SolBidPlaced>(&logs);
+    assert_eq!(ev.len(), 1);
+    assert_eq!((ev[0].bidder, ev[0].amount, ev[0].paid, ev[0].bid_count), (pk_of(&alice), SOL, SOL, 1));
+    assert_eq!(ev[0].previous_leader, Pubkey::default());
+    assert!(events::<SolBidRefunded>(&logs).is_empty());
+
+
+    let step = SOL / 20;
+    let logs = env.bid(id, &bob, Some(pk_of(&alice)), SOL + step).unwrap();
+    assert_eq!(lamports(&env.svm, &pk_of(&alice)), a0);
+    assert_eq!(lamports(&env.svm, &pk_of(&bob)), b0 - SOL - step);
+    assert_eq!(lamports(&env.svm, &esc), rent + SOL + step);
+    let a = env.auction(id);
+    assert_eq!((a.leader, a.leader_amount, a.bid_count), (pk_of(&bob), SOL + step, 2));
+    let r = events::<SolBidRefunded>(&logs);
+    assert_eq!(r.len(), 1);
+    assert_eq!((r[0].bidder, r[0].amount, r[0].reason, r[0].stranded), (pk_of(&alice), SOL, 0, false));
+    let p = events::<SolBidPlaced>(&logs);
+    assert_eq!((p[0].previous_leader, p[0].previous_amount), (pk_of(&alice), SOL));
+    assert_eq!(env.house().total_refunded, SOL);
+}
+
+#[test]
+fn sol_auction_open_is_settler_only_with_unique_ids_and_bounds() {
+    let mut env = Env::ready();
+    let now = env.now();
+    let thief = env.bidder();
+    let i = env.open_auction_ix(&pk_of(&thief), 0, SOL, now, now + 3_600);
+    expect_err(env.send(&[i], &thief, &[]), "NotSettler");
+
+    let s = env.settler.insecure_clone();
+    let sk = pk_of(&s);
+
+    let i = env.open_auction_ix(&sk, 1, SOL, now, now + 3_600);
+    expect_err(env.send(&[i], &s, &[]), "AuctionIdMismatch");
+
+    for (min_bid, start, end) in [
+        (SOL / 100 - 1, now, now + 3_600),
+        (SOL, now, now + 3_599),
+        (SOL, now, now + 7 * 86_400 + 1),
+        (SOL, now - 601, now + 3_600),
+        (SOL, now + 31 * 86_400, now + 32 * 86_400),
+        (SOL, now + 7_200, now + 3_600),
+    ] {
+        let i = env.open_auction_ix(&sk, 0, min_bid, start, end);
+        expect_err(env.send(&[i], &s, &[]), "InvalidAuctionParams");
+    }
+    let logs = {
+        let i = env.open_auction_ix(&sk, 0, SOL / 100, now, now + 3_600);
+        env.send_logs(&[i], &s, &[]).unwrap()
+    };
+    let ev = events::<SolAuctionOpened>(&logs);
+    assert_eq!((ev[0].id, ev[0].min_bid, ev[0].run_ref, ev[0].opener), (0, SOL / 100, RUN_REF, sk));
+    assert_eq!(env.house().next_id, 1);
+
+
+    env.cancel_auction(0, &s, None).unwrap();
+    let i = env.open_auction_ix(&sk, 0, SOL, now, now + 3_600);
+    expect_err(env.send(&[i], &s, &[]), "AuctionIdMismatch");
+    assert_eq!(env.open_auction(SOL, 3_600), 1);
+}
+
+#[test]
+fn sol_auction_rejects_a_too_small_bid_or_raise() {
+    let mut env = Env::ready();
+
+    let id = env.open_auction(SOL / 10, 3_600);
+    let alice = env.bidder();
+    let bob = env.bidder();
+    expect_err(env.bid(id, &alice, None, SOL / 10 - 1), "BidTooLow");
+    env.bid(id, &alice, None, SOL / 10).unwrap();
+    let least = SOL / 10 + SOL / 100;
+    expect_err(env.bid(id, &bob, Some(pk_of(&alice)), least - 1), "BidTooLow");
+    env.bid(id, &bob, Some(pk_of(&alice)), least).unwrap();
+    assert_eq!(env.auction(id).step(), SOL / 100);
+}
+
+#[test]
+fn sol_auction_refund_cannot_be_redirected_or_skipped() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let alice = env.bidder();
+    let bob = env.bidder();
+    let thief = env.bidder();
+
+    expect_err(env.bid(id, &alice, Some(pk_of(&thief)), SOL), "PreviousBidderMismatch");
+    env.bid(id, &alice, None, SOL).unwrap();
+
+    let t0 = lamports(&env.svm, &pk_of(&thief));
+
+    expect_err(env.bid(id, &bob, Some(pk_of(&thief)), 2 * SOL), "PreviousBidderMismatch");
+
+    expect_err(env.bid(id, &bob, Some(pk_of(&bob)), 2 * SOL), "PreviousBidderMismatch");
+
+    expect_err(env.bid(id, &bob, None, 2 * SOL), "PreviousBidderMismatch");
+
+    let mut i = env.bid_ix(id, &pk_of(&bob), Some(pk_of(&alice)), 2 * SOL);
+    i.accounts[4].is_writable = false;
+    let fp = env.fee_payer();
+    expect_err(env.send(&[i], &fp, &[&bob]), "ConstraintMut");
+    assert_eq!(lamports(&env.svm, &pk_of(&thief)), t0);
+    assert_eq!(env.auction(id).leader, pk_of(&alice));
+
+
+    let mut i = env.bid_ix(id, &pk_of(&bob), Some(pk_of(&alice)), 2 * SOL);
+    i.accounts[3].pubkey = to_addr(&pk_of(&thief));
+    expect_err(env.send(&[i], &fp, &[&bob]), "Error");
+}
+
+#[test]
+fn sol_auction_leader_raises_his_own_bid_by_the_difference() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let alice = env.bidder();
+    let a0 = lamports(&env.svm, &pk_of(&alice));
+    env.bid(id, &alice, None, SOL).unwrap();
+
+    expect_err(env.bid(id, &alice, Some(pk_of(&alice)), 2 * SOL), "PreviousBidderMismatch");
+    expect_err(env.bid(id, &alice, None, SOL + SOL / 20 - 1), "BidTooLow");
+    let logs = env.bid(id, &alice, None, 2 * SOL).unwrap();
+    assert_eq!(lamports(&env.svm, &pk_of(&alice)), a0 - 2 * SOL);
+    assert_eq!(lamports(&env.svm, &auction_pda(id)) - env.auction(id).leader_amount, {
+
+        let rent = lamports(&env.svm, &auction_pda(id)) - 2 * SOL;
+        rent
+    });
+    let p = events::<SolBidPlaced>(&logs);
+    assert_eq!((p[0].amount, p[0].paid), (2 * SOL, SOL));
+    assert!(events::<SolBidRefunded>(&logs).is_empty());
+}
+
+#[test]
+fn sol_auction_late_bids_extend_the_end_up_to_the_cap() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let orig_end = env.auction(id).end_ts;
+    let alice = env.bidder();
+    let bob = env.bidder();
+
+
+    env.bid(id, &alice, None, SOL).unwrap();
+    assert_eq!(env.auction(id).end_ts, orig_end);
+
+
+    env.warp(orig_end - env.now() - 60);
+    env.bid(id, &bob, Some(pk_of(&alice)), 2 * SOL).unwrap();
+    assert_eq!(env.auction(id).end_ts, orig_end + 60);
+
+
+    let (mut leader, mut other) = (bob, alice);
+    let mut amount = 2 * SOL;
+    for _ in 0..40 {
+        let end = env.auction(id).end_ts;
+        env.warp(end - env.now() - 10);
+        amount += SOL / 20;
+        env.bid(id, &other, Some(pk_of(&leader)), amount).unwrap();
+        std::mem::swap(&mut leader, &mut other);
+        assert!(env.auction(id).end_ts <= orig_end + 1_800);
+    }
+    let a = env.auction(id);
+    assert_eq!((a.end_ts, a.orig_end_ts), (orig_end + 1_800, orig_end));
+
+
+    env.warp(a.end_ts - env.now());
+    expect_err(env.bid(id, &other, Some(pk_of(&leader)), amount + SOL), "AuctionEnded");
+}
+
+#[test]
+fn sol_auction_bid_before_start_or_while_paused_is_refused() {
+    let mut env = Env::ready();
+    let s = env.settler.insecure_clone();
+    let now = env.now();
+    let i = env.open_auction_ix(&pk_of(&s), 0, SOL, now + 600, now + 4_200);
+    env.send(&[i], &s, &[]).unwrap();
+    let alice = env.bidder();
+    expect_err(env.bid(0, &alice, None, SOL), "AuctionNotStarted");
+    env.warp(600);
+    let guardian = env.guardian.insecure_clone();
+    env.pause(&guardian).unwrap();
+    expect_err(env.bid(0, &alice, None, SOL), "Paused");
+    let admin = env.admin.insecure_clone();
+    env.unpause(&admin).unwrap();
+    env.bid(0, &alice, None, SOL).unwrap();
+}
+
+#[test]
+fn sol_auction_settle_pays_the_treasury_once() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let esc = auction_pda(id);
+    let rent = lamports(&env.svm, &esc);
+    let alice = env.bidder();
+    let bob = env.bidder();
+    env.bid(id, &alice, None, SOL).unwrap();
+    env.bid(id, &bob, Some(pk_of(&alice)), 3 * SOL).unwrap();
+
+    expect_err(env.settle_sol(id, &bob), "AuctionNotEnded");
+    env.warp(3_600);
+
+    expect_err(env.settle_sol(id, &alice), "NotAuctionWinner");
+
+    let t = pk_of(&env.treasury_sol);
+    let t0 = lamports(&env.svm, &t);
+    let b0 = lamports(&env.svm, &pk_of(&bob));
+    let logs = env.settle_sol(id, &bob).unwrap();
+    assert_eq!(lamports(&env.svm, &t), t0 + 3 * SOL + rent);
+    assert_eq!(lamports(&env.svm, &pk_of(&bob)), b0);
+    assert_eq!(lamports(&env.svm, &esc), 0);
+    let ev = events::<SolAuctionSettled>(&logs);
+    assert_eq!((ev[0].winner, ev[0].amount, ev[0].rest, ev[0].treasury_sol), (pk_of(&bob), 3 * SOL, rent, t));
+    assert_eq!(env.house().total_settled, 3 * SOL);
+
+
+    expect_err(env.settle_sol(id, &bob), "AccountNotInitialized");
+    expect_err(env.expire_auction(id, Some(pk_of(&bob))), "AccountNotInitialized");
+}
+
+#[test]
+fn sol_auction_settle_only_reaches_the_configured_treasury() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let alice = env.bidder();
+    env.bid(id, &alice, None, SOL).unwrap();
+    env.warp(3_600);
+    let thief = env.bidder();
+    let fp = env.fee_payer();
+    let i = ix(
+        cot_core::accounts::SettleSol {
+            winner: pk_of(&alice),
+            config: env.config,
+            house: house_pda(),
+            auction: auction_pda(id),
+            treasury_sol: pk_of(&thief),
+        },
+        cot_core::instruction::SettleSol {},
+    );
+    expect_err(env.send(&[i], &fp, &[&alice]), "ConstraintHasOne");
+}
+
+#[test]
+fn sol_auction_lapsed_claim_forfeits_ten_percent_and_refunds_the_rest() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let esc = auction_pda(id);
+    let rent = lamports(&env.svm, &esc);
+    let alice = env.bidder();
+    env.bid(id, &alice, None, 2 * SOL).unwrap();
+
+    env.warp(3_600);
+
+    expect_err(env.expire_auction(id, Some(pk_of(&alice))), "ClaimWindowOpen");
+    env.warp(86_400 - 1);
+    expect_err(env.expire_auction(id, Some(pk_of(&alice))), "ClaimWindowOpen");
+    env.warp(1);
+    expect_err(env.settle_sol(id, &alice), "ClaimWindowClosed");
+
+    let thief = env.bidder();
+    expect_err(env.expire_auction(id, Some(pk_of(&thief))), "PreviousBidderMismatch");
+    expect_err(env.expire_auction(id, None), "PreviousBidderMismatch");
+
+    let t = pk_of(&env.treasury_sol);
+    let (t0, a0) = (lamports(&env.svm, &t), lamports(&env.svm, &pk_of(&alice)));
+    let logs = env.expire_auction(id, Some(pk_of(&alice))).unwrap();
+    let forfeit = 2 * SOL / 10;
+    assert_eq!(lamports(&env.svm, &pk_of(&alice)), a0 + 2 * SOL - forfeit);
+    assert_eq!(lamports(&env.svm, &t), t0 + forfeit + rent);
+    assert_eq!(lamports(&env.svm, &esc), 0);
+    let ev = events::<SolAuctionExpired>(&logs);
+    assert_eq!((ev[0].leader, ev[0].amount, ev[0].forfeit, ev[0].to_treasury), (pk_of(&alice), 2 * SOL, forfeit, forfeit + rent));
+    let r = events::<SolBidRefunded>(&logs);
+    assert_eq!((r[0].amount, r[0].reason), (2 * SOL - forfeit, 1));
+    let h = env.house();
+    assert_eq!((h.total_forfeited, h.total_refunded), (forfeit, 2 * SOL - forfeit));
+}
+
+
+
+
+#[test]
+fn sol_auction_settle_works_while_paused_and_only_a_lapse_forfeits() {
+    let mut env = Env::ready();
+    let guardian = env.guardian.insecure_clone();
+    let admin = env.admin.insecure_clone();
+    let t = pk_of(&env.treasury_sol);
+
+
+    let id = env.open_auction(SOL, 3_600);
+    let esc = auction_pda(id);
+    let rent = lamports(&env.svm, &esc);
+    let alice = env.bidder();
+    env.bid(id, &alice, None, 2 * SOL).unwrap();
+    env.warp(3_600 + 3_600);
+    env.pause(&guardian).unwrap();
+
+    env.warp(86_400 - 3_600 - 1);
+    let (t0, a0) = (lamports(&env.svm, &t), lamports(&env.svm, &pk_of(&alice)));
+    let logs = env.settle_sol(id, &alice).unwrap();
+    assert_eq!(lamports(&env.svm, &t), t0 + 2 * SOL + rent);
+    assert_eq!(lamports(&env.svm, &pk_of(&alice)), a0);
+    assert_eq!(lamports(&env.svm, &esc), 0);
+    assert_eq!(events::<SolAuctionSettled>(&logs)[0].amount, 2 * SOL);
+
+    env.warp(10);
+    env.unpause(&admin).unwrap();
+    expect_err(env.expire_auction(id, Some(pk_of(&alice))), "AccountNotInitialized");
+    assert_eq!(env.house().total_forfeited, 0);
+
+
+
+    let id = env.open_auction(SOL, 3_600);
+    let esc = auction_pda(id);
+    let rent = lamports(&env.svm, &esc);
+    let bob = env.bidder();
+    env.bid(id, &bob, None, 2 * SOL).unwrap();
+    env.warp(3_600 + 86_400);
+    expect_err(env.settle_sol(id, &bob), "ClaimWindowClosed");
+    let (t0, b0) = (lamports(&env.svm, &t), lamports(&env.svm, &pk_of(&bob)));
+    let logs = env.expire_auction(id, Some(pk_of(&bob))).unwrap();
+    let forfeit = 2 * SOL / 10;
+    assert_eq!(lamports(&env.svm, &pk_of(&bob)), b0 + 2 * SOL - forfeit);
+    assert_eq!(lamports(&env.svm, &t), t0 + forfeit + rent);
+    assert_eq!(events::<SolAuctionExpired>(&logs)[0].forfeit, forfeit);
+    assert_eq!(env.house().total_forfeited, forfeit);
+}
+
+#[test]
+fn sol_auction_without_bids_expires_to_the_treasury() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let rent = lamports(&env.svm, &auction_pda(id));
+    expect_err(env.expire_auction(id, None), "AuctionNotEnded");
+    env.warp(3_600);
+    let t = pk_of(&env.treasury_sol);
+    let t0 = lamports(&env.svm, &t);
+    env.expire_auction(id, None).unwrap();
+    assert_eq!(lamports(&env.svm, &t), t0 + rent);
+    assert_eq!(lamports(&env.svm, &auction_pda(id)), 0);
+}
+
+#[test]
+fn sol_auction_cancel_refunds_the_whole_bid_even_while_paused() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let rent = lamports(&env.svm, &auction_pda(id));
+    let alice = env.bidder();
+    let a0 = lamports(&env.svm, &pk_of(&alice));
+    env.bid(id, &alice, None, SOL).unwrap();
+
+    let thief = env.bidder();
+    expect_err(env.cancel_auction(id, &thief, Some(pk_of(&alice))), "NotSettlerOrAdmin");
+    let admin = env.admin.insecure_clone();
+    expect_err(env.cancel_auction(id, &admin, Some(pk_of(&thief))), "PreviousBidderMismatch");
+
+    let guardian = env.guardian.insecure_clone();
+    env.pause(&guardian).unwrap();
+    let t = pk_of(&env.treasury_sol);
+    let t0 = lamports(&env.svm, &t);
+    let logs = env.cancel_auction(id, &admin, Some(pk_of(&alice))).unwrap();
+    assert_eq!(lamports(&env.svm, &pk_of(&alice)), a0);
+    assert_eq!(lamports(&env.svm, &t), t0 + rent);
+    let ev = events::<SolAuctionCancelled>(&logs);
+    assert_eq!((ev[0].by, ev[0].leader, ev[0].amount, ev[0].to_treasury), (pk_of(&admin), pk_of(&alice), SOL, rent));
+    assert_eq!(events::<SolBidRefunded>(&logs)[0].reason, 2);
+}
+
+
+
+
+#[test]
+fn sol_auction_executable_leader_cannot_block_outbidding() {
+    let mut env = Env::ready();
+    let id = env.open_auction(SOL, 3_600);
+    let esc = auction_pda(id);
+    let rent = lamports(&env.svm, &esc);
+    let alice = env.bidder();
+    let bob = env.bidder();
+    env.bid(id, &alice, None, SOL).unwrap();
+
+
+
+
+    let held = lamports(&env.svm, &pk_of(&alice));
+    let mut acc = env.svm.get_account(&to_addr(&cot_core::ID)).unwrap();
+    assert!(acc.executable);
+    acc.lamports = held;
+    env.svm.set_account(alice.pubkey(), acc).unwrap();
+    let a0 = lamports(&env.svm, &pk_of(&alice));
+
+    let logs = env.bid(id, &bob, Some(pk_of(&alice)), 2 * SOL).unwrap();
+    assert_eq!(lamports(&env.svm, &pk_of(&alice)), a0);
+    assert_eq!(lamports(&env.svm, &esc), rent + 3 * SOL);
+    let r = events::<SolBidRefunded>(&logs);
+    assert!(r[0].stranded);
+    let a = env.auction(id);
+    assert_eq!((a.leader, a.leader_amount, a.stranded_lamports), (pk_of(&bob), 2 * SOL, SOL));
+    assert_eq!(env.house().total_stranded, SOL);
+
+    env.warp(3_600);
+    let t = pk_of(&env.treasury_sol);
+    let t0 = lamports(&env.svm, &t);
+    let logs = env.settle_sol(id, &bob).unwrap();
+    assert_eq!(lamports(&env.svm, &t), t0 + 3 * SOL + rent);
+    assert_eq!(events::<SolAuctionSettled>(&logs)[0].rest, rent + SOL);
+}

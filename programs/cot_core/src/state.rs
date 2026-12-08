@@ -431,3 +431,111 @@ pub struct LedgerHead {
 
     pub reserved: [u8; 8],
 }
+
+
+
+
+
+#[account]
+#[derive(InitSpace, Debug)]
+pub struct SolAuctionHouse {
+
+    pub version: u8,
+    pub bump: u8,
+
+    pub next_id: u64,
+
+
+    pub total_settled: u64,
+
+    pub total_forfeited: u64,
+
+    pub total_refunded: u64,
+
+
+
+    pub total_stranded: u64,
+    pub reserved: [u8; 32],
+}
+
+
+
+
+
+
+#[account]
+#[derive(InitSpace, Debug)]
+pub struct SolAuction {
+
+    pub version: u8,
+    pub bump: u8,
+
+    pub id: u64,
+
+
+    pub run_ref: [u8; 32],
+
+    pub min_bid: u64,
+    pub start_ts: i64,
+
+    pub end_ts: i64,
+
+
+    pub orig_end_ts: i64,
+
+    pub leader: Pubkey,
+
+    pub leader_amount: u64,
+
+    pub bid_count: u64,
+
+    pub stranded_lamports: u64,
+    pub reserved: [u8; 32],
+}
+
+impl SolAuction {
+
+    pub fn has_leader(&self) -> bool {
+        self.leader != Pubkey::default()
+    }
+
+
+
+
+    pub fn step(&self) -> u64 {
+        let unit = SOL_AUCTION_MIN_STEP_LAMPORTS as u128;
+        let pct = (self.min_bid as u128 * SOL_AUCTION_STEP_BPS as u128).div_ceil(BPS_DENOMINATOR as u128);
+        let rounded = pct.div_ceil(unit) * unit;
+
+        (rounded as u64).max(SOL_AUCTION_MIN_STEP_LAMPORTS)
+    }
+
+
+
+    pub fn least_bid(&self) -> Result<u64> {
+        if !self.has_leader() {
+            return Ok(self.min_bid);
+        }
+        self.leader_amount
+            .checked_add(self.step())
+            .ok_or(error!(CotError::MathOverflow))
+    }
+
+
+
+    pub fn extended_end(&self, now: i64) -> Result<i64> {
+        let cap = self
+            .orig_end_ts
+            .checked_add(SOL_AUCTION_EXTEND_CAP_SECS)
+            .ok_or(CotError::MathOverflow)?;
+        let late = now.checked_add(SOL_AUCTION_EXTEND_SECS).ok_or(CotError::MathOverflow)?;
+        Ok(self.end_ts.max(late.min(cap)))
+    }
+
+
+    pub fn claim_deadline(&self) -> Result<i64> {
+        self.end_ts
+            .checked_add(SOL_AUCTION_CLAIM_SECS)
+            .ok_or(error!(CotError::MathOverflow))
+    }
+}

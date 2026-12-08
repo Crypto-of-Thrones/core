@@ -29,6 +29,7 @@ and check them against the public record, without trusting the game servers.
 - [Verification pipeline](#verification-pipeline)
 - [Repository layout](#repository-layout)
 - [Trust model](#trust-model)
+- [Threat model](#threat-model)
 - [Audit FAQ](#audit-faq)
 - [Contributing and security](#contributing-and-security)
 - [License](#license)
@@ -67,7 +68,8 @@ cd core
 # 1. Run the hunt replay tests against the frozen golden hours
 node tools/replay-hunt-test.mjs
 
-# 2. Replay one hunt hour (a ledger entry or its engine input, as JSON)
+# 2. Replay the math of one hunt hour (a ledger entry or its engine input, as JSON). This does
+#    NOT authenticate the ledger (signatures, anchors, hash chain): step 3 does.
 node tools/replay-hunt.mjs hour.json
 
 # 3. Verify the whole public ledger of an account on mainnet (<audit-id>: the account's public
@@ -89,14 +91,14 @@ re-runs the rule of each entry. It checks every entry to the end, prints one lin
 summary, and then exits with code 1 if any check failed (0 when everything passed, 2 on a usage
 error or when the ledger cannot be read, 3 when every check passed but some part of the proof did
 not run: no draw replayed, an anchor not read on chain, no anchor on chain yet, or, with
-`--mainnet`, the public record of a collective prize not read or a hidden entry that moves value,
-see below). Useful flags:
+`--mainnet`, the public record of a collective prize not read, a hidden entry that moves value, or
+any hidden entry when the ledger was not read from the official game API, see below). Useful flags:
 
 | Flag | Meaning |
 |---|---|
 | `--base URL` | The game server that serves the public ledger (`https://api.cot.gg` on mainnet, `https://api-beta.cot.gg` for the beta) |
 | `--rpc URL` | Any Solana JSON-RPC endpoint; the anchors are read on chain through it |
-| `--mainnet` | Mainnet rules: `--rpc` is required (and `--program` with the mainnet id, since this tree's build profile pins the devnet one), only `settle_epoch` anchors are accepted, and a hidden entry that moves value exits 3 (every anchor must be read on chain in every mode, see below) |
+| `--mainnet` | Mainnet rules: `--rpc` is required (and `--program` with the mainnet id, since this tree's build profile pins the devnet one), only `settle_epoch` anchors are accepted, and a hidden entry that moves value exits 3, as does any hidden entry when the ledger was not read from `https://api.cot.gg` (a `--file`, or another `--base`) (every anchor must be read on chain in every mode, see below) |
 | `--acct ACCT` | The account's own id (40 hex characters), needed for the Merkle step and so for the anchor step; the public proof leaves it out, so a run without it exits 3 |
 | `--file entries.json` | Verify a saved copy of the ledger instead of downloading it |
 | `--from YYYY-MM-DD`, `--days N` | Limit the time window |
@@ -120,9 +122,10 @@ fraud by itself). `--rules-ref COMMIT` sets the commit of the code you run expli
 
 A run where every check passed but something is still open ends with `PASS, NOT FINAL` and the
 reason: entries recorded under other rules (their replay was not run), anchors still pending or
-not read on chain, or entries still waiting for a step. With `--json` the same reasons are in the
-`reasons` array (`code` `rules` with the `commits`, `anchors` with `pending` and `unchecked`, or
-`wait`). A `PASS, NOT FINAL` run exits with code 0 only when none of the `NOT VERIFIED` rules
+not read on chain, entries still waiting for a step, or a run limited by `--from` or `--days`
+that did not reach seq 1 (the checks that a reward is paid only once cannot see the entries
+before the window). With `--json` the same reasons are in the `reasons` array (`code` `rules`
+with the `commits`, `anchors` with `pending` and `unchecked`, `wait`, or `window`). A `PASS, NOT FINAL` run exits with code 0 only when none of the `NOT VERIFIED` rules
 below applies; each of them prints its own `NOT VERIFIED` line and exits with code 3, never 0.
 
 - **No draw replayed.** When the account has draws and none of them was replayed (all recorded
@@ -140,17 +143,34 @@ below applies; each of them prints its own `NOT VERIFIED` line and exits with co
   `NOT VERIFIED: none of the N entries has its anchor on chain yet` line (`anchorSkip` in `--json`).
   A brand new account therefore reads `NOT VERIFIED` for its first 2 hours or so, until its first
   hour is anchored: run again after that. A `pending` anchor stays a not-final pass (exit 0) only
-  while at least one other anchor of the same run was read on chain.
+  while at least one other anchor of the same run was read on chain. With `--mainnet`, when the
+  ledger was not read from the official game API (a `--file` run, or a `--base` other than
+  `https://api.cot.gg`), any `pending` entry prints a `NOT VERIFIED: K of N entries are not
+  anchored yet` line (`anchorSkip` in `--json`) and exits 3: run again after the hour is anchored.
 - **A collective prize record not read** (with `--mainnet`). A Lottery, World Boss or Vigil prize
   whose public record was not read (no `--context`) or not served has no replayed outcome: the run
   prints a `NOT VERIFIED: K prizes with the public record not read` line (`recordSkip` in
   `--json`). Pass `--context` to read those records.
-- **A hidden entry that moves value** (with `--mainnet`). A `HIDDEN` row whose masked data still
-  shows a value change (a masked amount or a nonzero `delta`, a withdrawal for one) is a payment
-  the public view does not let the run check: it prints a
-  `NOT VERIFIED: K hidden entries move value` line (`hiddenValue` in `--json`). The account checks
-  it in the game's Statement. Without `--mainnet`, and for a `HIDDEN` row that moves nothing (a
-  wallet swap, a social link), the run prints a `WARNING` line and the exit code is not changed.
+- **A hidden entry** (with `--mainnet`). A `HIDDEN` row is taken with the hash it is served with,
+  because its masked or withheld data cannot be hashed again, so nothing served for it is bound:
+  not its data, not its value change, not even its kind. Which hidden entries count depends on
+  where the ledger came from:
+  - **Read from the official game API** (`--base https://api.cot.gg`, exactly, and no `--file`).
+    What the official API serves is the game server's own word, and a server that lies is out of
+    scope of this tool (bounty policy, section 3). A `HIDDEN` row whose masked data still shows a
+    value change (a masked amount or a nonzero `delta`, a withdrawal for one) is a payment the
+    public view does not let the run check: it prints a `NOT VERIFIED: K hidden entries move value`
+    line (`hiddenValue` in `--json`). A `HIDDEN` row that moves nothing (a wallet swap, a social
+    link) gets the `WARNING` line and the exit code is not changed.
+  - **Read from anywhere else**: a mirror (any other `--base`) or a `--file` someone handed you. A
+    third party could keep a withdrawal's real hash, so the chain, the leaf and the anchor still
+    match, and serve it as a row that moves nothing, or as a wallet swap. Every `HIDDEN` row then
+    counts: the run prints a
+    `NOT VERIFIED: K hidden entries the public view does not let this run check` line, which says
+    the ledger was not read from the official game API (`hiddenValue` in `--json`).
+
+  The account checks its hidden entries in the game's Statement. Without `--mainnet` the run
+  prints a `WARNING` line and the exit code is not changed.
 
 The public proof route (`GET /api/ledger/proof/<audit-id>/<seq>`) serves the leaf's `seqFrom`,
 `seqTo`, `headHash` and `hash`, but never the account id (`acct`), the one leaf field a wallet
@@ -300,6 +320,10 @@ what was recorded.
   no rolls or no draw to roll them, or a Fight Hour window (held to the realm log, which this tool
   does not read; `verify.mjs` and the Statement check it). The last line then reads
   `ENGINE OK (... not checked): not a full replay (exit code 3)`.
+  The tool only replays the hunt math. It does NOT authenticate the ledger: it checks no server
+  signature, no Solana anchor and no hash chain between entries, so its `OK: hunt math replayed`
+  line and exit code 0 say nothing about whether the entry is the one the game recorded. Run
+  `tools/verify/verify.mjs` (with `--mainnet` on mainnet) for that.
 - `tools/replay-hunt-test.mjs` replays frozen golden hours (`tools/fixtures/replay-hunt-golden.json`)
   and checks that the engine's import closure stays inside `web/js/` and holds no secret.
 
@@ -362,11 +386,11 @@ sources keeps the line and column it had in the tree the program was deployed fr
 comments were removed), so the file and line locations compiled into the binary are the same.
 
 The program embeds a `security.txt` (`programs/cot_core/src/lib.rs`, read it with
-`query-security-txt`). Its `source_revision` and `source_release` name the commit and branch of
-the game's own repository the deployed binary was built from. That history is not public, so the
-binding between this repository and the deployed program is the reproduced hash above, not the
-commit id: the `source_revision` of the deployed program (`5713f7f`) is not a commit of this
-repository, and looking it up here finds nothing. The field changes only with a program upgrade,
+`query-security-txt`). Its `source_release` is the tag of this release in this repository. Its
+`source_revision` is the commit of the game's own repository the deployed binary was built from.
+That history is not public, so the binding between this repository and the deployed program is
+the reproduced hash above, not the commit id: the `source_revision` of the deployed program is a
+commit of the game's repository, not of this one, and looking it up here finds nothing. The field changes only with a program upgrade,
 signed through the multisig. The `auditors` field says that no external audit has been completed yet.
 
 ## Verification pipeline
@@ -439,6 +463,23 @@ anchors), cannot choose a draw (future round, public derivation) and cannot appl
 reach the ledger, and the game client's display. If the client shows something the ledger does
 not hold, the ledger is what counts.
 
+## Threat model
+
+**In scope.** The verifier must catch a ledger copy that did not come from the official game API
+(a file someone hands you, a third-party mirror or another `--base`); an entry forged or altered by
+anyone other than the game server; a wrong draw replay; a Merkle proof or anchor a third party
+could fake; and any wrong verdict on an entry the honest server writes (an honest entry refused,
+or an entry passed that the server's rules would not allow). On mainnet the anchor is a
+`settle_epoch` transaction that only the program's settler key can sign, so a third party cannot
+anchor anything.
+
+**Out of scope by design** (section 3 of the bug bounty policy). The game server or its operator
+writing false records and anchoring them: a verifier cannot tell a dishonest signer from an honest
+one. The backdate window of up to 3 h 25 min described in the Audit FAQ is one example.
+
+**Still in scope on the server side.** A player action that makes the honest server write a record
+it should not is a game bug, covered by the game server part of the policy.
+
 ## Audit FAQ
 
 **Which commit is live?** For the program, the one whose verifiable build gives the on-chain
@@ -457,8 +498,14 @@ before the hour whose epoch sealed it. A speed-up that moves a send's draw is he
 60-second window, and a Vigil prize to the round of its scheduled start. What the chain does not
 prove is the `ts` inside that window: the hourly anchor fixes the order and content of the hour's
 entries, not the moment each one was written, so a dishonest server could still date an entry back
-within its anchored hour (at most about 75 minutes: the hour, its 5-minute close and the 10-minute
-slack) and bind a round it had already seen. Closing that gap needs an on-chain commitment finer
+within its anchored hour and bind a round it had already seen. The largest backdate a verified run
+can accept is 3 h 25 min: the Merkle step refuses an entry dated more than 10 minutes before the
+start of the hour that sealed it (`EPOCH_TS_SLACK_MS` in `web/js/ledgerverify.js`), and the hour's
+root can be built until its anchor lands, which the CLI allows up to the hour, its 5-minute close,
+the 2-hour anchoring window and a 10-minute late slack (`anchorLate` in `tools/verify/verify.mjs`,
+for hours from 2026-11-23 15:00 UTC on); 10 + 60 + 5 + 120 + 10 minutes. Only the party that seals
+and anchors the hour, the game server with its settler key, can use this window, so it is out of
+scope under section 3 of the bug bounty policy. Closing that gap needs an on-chain commitment finer
 than the hour; until then that part rests on the server's honesty.
 
 **Why are there no comments in the code?** The modules are exported from the game's repository
@@ -471,7 +518,13 @@ reduced tree.
 
 **Some ledger entries come without data. Why?** A few entry kinds that name personal identifiers
 (a wallet change, an old social link row) are published redacted. Their hash is still bound by
-the next entry and by the epoch proof, and a draw, a payment or a reward can never be redacted.
+the next entry and by the epoch proof. A draw, a payment or a reward is never published without
+its data, but in the public view a field that names another account or a wallet can be masked,
+and a row with a masked field is a `HIDDEN` row: not verified by this tool (see "A hidden entry"
+under [Quickstart](#quickstart)). With `--mainnet`, a hidden row that shows a
+value change exits 3 when the ledger is read from the official game API, and every hidden row
+exits 3 when it comes from a `--file` or another `--base`. The account verifies its hidden rows
+in full in the game's Statement.
 
 **I found a divergence. What now?** Open a "Draw divergence" or "Verification bug" issue with the
 account, the entry `seq` and the verifier output. If it could be exploited, write to hi@cot.gg

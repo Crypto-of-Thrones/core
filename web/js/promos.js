@@ -1,7 +1,7 @@
 import { HEROES, RARITIES, SUMMON_COST, summonCost } from './data.js';
 import { cotPrice, livePrices, livePayouts, liveSpend } from './realmlive.js';
 import { floorChance } from './summon.js';
-import { seeded, VIGIL_WINDOW_ID } from './raidrules.js';
+import { seeded, VIGIL_WINDOW_IDS } from './raidrules.js';
 import { rivalsAt, prizeOf } from './invite.js';
 import { SERVER_MODE } from './buildprofile.js';
 import { WORLD_BOSSES } from './worldboss.js';
@@ -112,7 +112,7 @@ export const MUSTER = {
 
 export const musterLive = (windows, now) => windowState(windows[MUSTER.id], now) === 'live';
 
-const PROMO_IDS = [...PROMOS.map((p) => p.id), SUMMON_RANKING.id, FIGHT_HOUR.id, MUSTER.id, ...WORLD_BOSSES.map((b) => b.id), VIGIL_WINDOW_ID];
+const PROMO_IDS = [...PROMOS.map((p) => p.id), SUMMON_RANKING.id, FIGHT_HOUR.id, MUSTER.id, ...WORLD_BOSSES.map((b) => b.id), ...VIGIL_WINDOW_IDS];
 export const promoById = (id) => PROMOS.find((p) => p.id === id) || null;
 
 

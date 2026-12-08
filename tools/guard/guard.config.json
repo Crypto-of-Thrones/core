@@ -5,5 +5,12 @@
   "allowedEmailPatterns": [],
   "allowedNames": ["Crypto of Thrones"],
   "vendor": ["web/vendor/"],
-  "skip": [".git/"]
+  "skip": [".git/"],
+  "pinnedLines": [
+    {
+      "file": "web/js/ledgerverify.js",
+      "sha256": "f74d1d310f557b9703770f122f88ebcf19ca30c710d267b98927c854fa2d1a4d",
+      "reason": "public mainnet settle_epoch tx signature, disclosed late anchor"
+    }
+  ]
 }

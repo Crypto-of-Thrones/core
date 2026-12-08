@@ -1,4 +1,4 @@
-import { HEROES, RARITIES, PITY } from './data.js';
+import { RARITIES, PITY, heroPool } from './data.js';
 
 const ORDER = Object.keys(RARITIES);
 const TOTAL = Object.values(RARITIES).reduce((s, r) => s + r.weight, 0);
@@ -47,7 +47,7 @@ export function pullRarity(pity, rng = Math.random, floor = ORDER[0], top = ORDE
 }
 
 export function pickHero(rarity, rng = Math.random) {
-  const pool = Object.keys(HEROES).filter((k) => HEROES[k].rarity === rarity);
+  const pool = heroPool(rarity);
   return pool[Math.floor(rng() * pool.length)];
 }
 

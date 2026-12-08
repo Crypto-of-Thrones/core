@@ -189,3 +189,96 @@ pub struct LedgerReanchored {
     pub min_epoch: u64,
     pub ts: i64,
 }
+
+
+
+
+
+
+
+
+#[event]
+pub struct SolAuctionOpened {
+    pub id: u64,
+
+    pub run_ref: [u8; 32],
+    pub opener: Pubkey,
+    pub min_bid: u64,
+    pub start_ts: i64,
+    pub end_ts: i64,
+    pub ts: i64,
+}
+
+
+
+
+#[event]
+pub struct SolBidPlaced {
+    pub id: u64,
+    pub bidder: Pubkey,
+    pub amount: u64,
+    pub paid: u64,
+
+    pub previous_leader: Pubkey,
+    pub previous_amount: u64,
+
+    pub end_ts: i64,
+    pub bid_count: u64,
+    pub ts: i64,
+}
+
+
+
+
+
+
+
+#[event]
+pub struct SolBidRefunded {
+    pub id: u64,
+    pub bidder: Pubkey,
+    pub amount: u64,
+    pub reason: u8,
+    pub stranded: bool,
+    pub ts: i64,
+}
+
+
+
+#[event]
+pub struct SolAuctionSettled {
+    pub id: u64,
+    pub winner: Pubkey,
+    pub amount: u64,
+    pub rest: u64,
+    pub treasury_sol: Pubkey,
+    pub ts: i64,
+}
+
+
+
+
+
+#[event]
+pub struct SolAuctionExpired {
+    pub id: u64,
+    pub leader: Pubkey,
+    pub amount: u64,
+    pub forfeit: u64,
+
+
+    pub to_treasury: u64,
+    pub ts: i64,
+}
+
+
+
+#[event]
+pub struct SolAuctionCancelled {
+    pub id: u64,
+    pub by: Pubkey,
+    pub leader: Pubkey,
+    pub amount: u64,
+    pub to_treasury: u64,
+    pub ts: i64,
+}

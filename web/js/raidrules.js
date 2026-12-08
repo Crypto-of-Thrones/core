@@ -1,4 +1,4 @@
-import { HEROES, RARITIES } from './data.js';
+import { RARITIES, heroPool } from './data.js';
 import { livePrices, liveIndexed, rewardBase } from './realmlive.js';
 import { t } from './i18nsafe.js';
 
@@ -29,8 +29,13 @@ export const RAID = {
   radius: 1.3,
 };
 
+
+export const VIGIL_POOL_CAP = 10000;
+export const VIGIL_CAP_FROM = Date.UTC(2026, 11, 4, 12);
+export const vigilRewardPool = (pool, at) => (at >= VIGIL_CAP_FROM ? Math.min(pool, VIGIL_POOL_CAP) : pool);
+
 const DAY = 86400e3;
-const pad = (n) => String(n).padStart(2, '0');
+const pad =(n) => String(n).padStart(2, '0');
 export const utcTime = (at) => { const d = new Date(at); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`; };
 export const utcDay = (at) => new Date(at).toISOString().slice(0, 10);
 
@@ -58,11 +63,23 @@ export function nextFight(now, done = []) {
 
 export const VIGIL_WINDOW_ID = 'vigil';
 
+
+export const vigilWindowIdOf = (key) => `vigil_${String(key).replace(/^raid_/, '')}`;
+
+export const VIGIL_WINDOW_IDS = [VIGIL_WINDOW_ID];
+
+export const bossOfWindowId = (id) => BOSSES.find((b) => vigilWindowIdOf(b.key) === id)?.key || null;
+
+export const vigilBossAt = (rows, at) => (rows || []).find((w) => w && w.boss && carries(w, at))?.boss || null;
+
 export const vigilWindowAt = (rows, now) => (rows || []).find((w) => w && w.start <= now && now < w.end) || null;
 
 
 export const VIGIL_WINDOW_DAY = '2026-12-03';
 export const VIGIL_SIGNUP_MS = 3600e3;
+export const VIGIL_SIGNUP2_FROM = Date.UTC(2026, 11, 5, 18);
+export const VIGIL_SIGNUP2_MS = 24 * 3600e3;
+export const vigilSignupMs = (w) => (w && w.start >= VIGIL_SIGNUP2_FROM ? VIGIL_SIGNUP2_MS : VIGIL_SIGNUP_MS);
 
 const MINUTE = 60e3;
 const WINDOW_ID_RE = /^(\d{4}-\d{2}-\d{2})#1@([01]\d|2[0-3])([0-5]\d)$/;
@@ -90,7 +107,7 @@ export function fightStartOf(id) {
   return Number(m[2]) <= hours.length ? day + hours[Number(m[2]) - 1] * 3600e3 : null;
 }
 
-const firstFightAt = (w) => (w && Number.isFinite(w.start) && Number.isFinite(w.end) ? Math.floor((w.start + VIGIL_SIGNUP_MS) / MINUTE) * MINUTE : NaN);
+const firstFightAt = (w) => (w && Number.isFinite(w.start) && Number.isFinite(w.end) ? Math.floor((w.start + vigilSignupMs(w)) / MINUTE) * MINUTE : NaN);
 
 const carries = (w, at) => {
   const at0 = firstFightAt(w);
@@ -206,7 +223,7 @@ export const champDps = (c, slayer = 0) => (c.atk / c.cd) * (1 + c.crit * (c.cri
 
 export function rivalChampions(fightId, rarity, n, dpsOf, names = []) {
   const rng = seeded(`${fightId}:${rarity}:rivals`);
-  const keys = Object.keys(HEROES).filter((k) => HEROES[k].rarity === rarity);
+  const keys = heroPool(rarity);
   return Array.from({ length: n }, (_, i) => {
     const key = keys[Math.floor(rng() * keys.length)];
     const level = 1 + Math.floor(rng() ** 1.6 * 15);
@@ -226,10 +243,19 @@ export function rankBracket(myDmg, rivals) {
 export const VIGIL_DRAW = 'vigil';
 export const vigilDrawId = (id) => `vigil:${id}`;
 export const vigilLuck = (u) => 0.88 + u * 0.24;
-export const vigilHp = (n, at, boss) => Math.round(RAID.hp * (boss ? bossByKey(boss) : bossOfFight(n, at)).hp);
+export const vigilHp = (n, at, boss, prize) => {
+  const full = RAID.hp * (boss ? bossByKey(boss) : bossOfFight(n, at)).hp;
+  if (prize == null || !(at >= VIGIL_HP_FROM)) return Math.round(full);
+  return Math.max(1, Math.round((full * Math.max(VIGIL_HP_MIN, prize | 0)) / VIGIL_HP_REF));
+};
+
+export const VIGIL_HP_FROM = Date.UTC(2026, 11, 5);
+export const VIGIL_HP_REF = Object.values(LEAGUE.bracket).reduce((s, x) => s + x, 0);
+export const VIGIL_HP_MIN = 10;
+export const prizeCount = (list) => list.filter((x) => x.entry === 'prize').length;
 
 export function fightOutcome(list, u, { n, at, boss, rewardPool }) {
-  const hp = vigilHp(n, at, boss);
+  const hp = vigilHp(n, at, boss, prizeCount(list));
   const rows = list.map((x, i) => ({
     acct: x.acct, entry: x.entry, rarity: x.rarity, dmg: Math.round(x.dps * RAID.time * vigilLuck(u[i])), rank: 0, of: 0, prize: 0, pool: 0, box: null,
   }));
@@ -315,6 +341,7 @@ export const BOSS_BY_FIGHT = [0, 0, 1, 1, 2, 2, 3];
 const weekday = (at) => (Math.floor(at / DAY) + 3) % 7;
 const slotOf = (n, at) => (Number.isFinite(at) ? weekday(at) * LEAGUE.hours.length + n - 1 : n - 1) % BOSS_BY_FIGHT.length;
 export const bossOfFight = (n, at) => BOSSES[BOSS_BY_FIGHT[slotOf(n, at)] ?? 0];
+VIGIL_WINDOW_IDS.push(...BOSSES.map((b) => vigilWindowIdOf(b.key)));
 export const bossByKey = (key) => BOSSES.find((b) => b.key === key) || BOSSES[0];
 
 

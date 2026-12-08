@@ -79,11 +79,14 @@ export async function replayInput(x, o = {}) {
   return out;
 }
 
+export const NOT_AUTH = 'This does NOT authenticate the ledger (signatures, anchors, hash chain): run tools/verify/verify.mjs (with --mainnet) for that.';
+
 export async function main(argv, deps = {}) {
   const log = deps.out || ((s) => console.log(s));
   const file = argv.find((a) => !a.startsWith('--'));
   if (!file) {
     console.error('usage: node tools/replay-hunt.mjs <input.json> [--mainnet] [--json]');
+    console.error(`Replays the hunt math of one hour only. ${NOT_AUTH}`);
     return 2;
   }
   const out = await replayInput(JSON.parse(fs.readFileSync(file, 'utf8')), { mainnet: MAINNET || argv.includes('--mainnet') });
@@ -94,7 +97,7 @@ export async function main(argv, deps = {}) {
     if (out.replay) log(`replay: gross ${out.replay.gross} (recorded ${out.gross}), kills ${Math.round(out.replay.kills)}, field ${Math.round(out.replay.fieldSec)} s`);
     log(`payout: earned ${out.earned} milli, war ${out.war}, chest ${out.chest}, spread ${out.mult}`);
     if (out.inputHash) log(`engine input sha256 ${out.inputHash}`);
-    log(out.ok ? 'OK' : out.failed ? `FAILED${out.why ? `: ${out.why}` : ''}` : `ENGINE OK (${out.unchecked.join(', ')} not checked): not a full replay (exit code 3)`);
+    log(out.ok ? `OK: hunt math replayed. ${NOT_AUTH}` : out.failed ? `FAILED${out.why ? `: ${out.why}` : ''}` : `ENGINE OK (${out.unchecked.join(', ')} not checked): not a full replay (exit code 3)`);
   }
   return out.ok ? 0 : out.failed ? 1 : 3;
 }

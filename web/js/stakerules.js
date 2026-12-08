@@ -1,10 +1,20 @@
-import { ECONOMY } from './data.js';
+import { ECONOMY, STAKE_USD } from './data.js';
 
 const DAY = 86400e3;
 
 
 
 export const STAKE_POOLS = ['farm', 'mint', 'potion'];
+
+export const LOCK_DAYS = 15;
+export const LOCK_POOLS = ['mint', 'potion'];
+
+export const lotLocked = (lot, now) => Number.isFinite(lot?.lk) && now < lot.lk;
+
+function lockLot(lot, now) {
+  if (LOCK_POOLS.includes(lot.pool)) lot.lk = Math.max(Number.isFinite(lot.lk) ? lot.lk : 0, now + LOCK_DAYS * DAY);
+  return lot;
+}
 
 export const poolCap = (pool) => ECONOMY.stake.pools[pool].curve.at(-1)[0];
 
@@ -37,6 +47,8 @@ export const teamFactor = (power) => Math.max(ECONOMY.stake.teamMin, (power || 0
 
 export const lotDays = (lot, now) => Math.max(0, Math.floor((now - lot.at) / DAY));
 
+export const lotMatured = (lot, now) => lotDays(lot, now) >= ECONOMY.stake.days;
+
 export function lotFeePct(lot, now) {
   const s = ECONOMY.stake;
   return (s.feeStartPct * Math.max(0, s.days - lotDays(lot, now))) / s.days;
@@ -44,7 +56,23 @@ export function lotFeePct(lot, now) {
 
 export const stakedIn = (e, pool) => e.stake.lots.reduce((t, l) => t + (!pool || l.pool === pool ? l.amount : 0), 0);
 
-export const stakeRates = (e) => ({ mint: stakeValue('mint', stakedIn(e, 'mint')), potion: stakeValue('potion', stakedIn(e, 'potion')) });
+export function usdValue(pool, usd) {
+  const tiers = STAKE_USD[pool];
+  if (!tiers || !(usd > 0)) return 0;
+  let [v0, u0] = [0, 0];
+  for (const { n, usd: u } of tiers) {
+    if (usd <= u) return v0 + ((usd - u0) / (u - u0)) * (n - v0);
+    [v0, u0] = [n, u];
+  }
+  return v0;
+}
+
+export const stakedUsd = (e, pool) => e.stake.lots.reduce((t, l) => t + (l.pool === pool && l.usd > 0 ? l.usd : 0), 0);
+
+const stakedCot = (e, pool) => e.stake.lots.reduce((t, l) => t + (l.pool === pool && !(l.usd > 0) ? l.amount : 0), 0);
+
+const poolRate = (e, pool) => Math.min(poolCap(pool), stakeValue(pool, stakedCot(e, pool)) + usdValue(pool, stakedUsd(e, pool)));
+export const stakeRates = (e) => ({ mint: poolRate(e, 'mint'), potion: poolRate(e, 'potion') });
 
 export function accrueStake(e, now) {
   const s = e.stake;
@@ -60,8 +88,8 @@ export function accrueStake(e, now) {
   return out;
 }
 
-export function addStakeLot(e, pool, amount, from, now) {
-  const lot = { id: e.stake.next++, pool, amount, at: now, from: from === 'chest' ? 'chest' : 'wallet' };
+export function addStakeLot(e, pool, amount, from, now, usd = 0) {
+  const lot = lockLot({ id: e.stake.next++, pool, amount, at: now, from: from === 'chest' ? 'chest' : 'wallet', ...(usd > 0 ? { usd } : {}) }, now);
   e.stake.lots.push(lot);
   return lot;
 }
@@ -87,10 +115,10 @@ export function takeLots(e, ids, now) {
   return q;
 }
 
-export function moveLots(e, ids, pool) {
+export function moveLots(e, ids, pool, now = Date.now()) {
   if (!STAKE_POOLS.includes(pool)) return 0;
   let n = 0;
-  for (const l of pickLots(e, ids)) if (l.pool !== pool) { l.pool = pool; n++; }
+  for (const l of pickLots(e, ids)) if (l.pool !== pool) { l.pool = pool; lockLot(l, now); n++; }
   return n;
 }
 
@@ -104,7 +132,7 @@ export function normalizeStake(s, now) {
     for (const l of s.lots) {
       if (!l || !STAKE_POOLS.includes(l.pool) || !(l.amount > 0) || !Number.isFinite(l.amount) || !Number.isFinite(l.at)) continue;
       const id = Number.isInteger(l.id) && l.id > 0 && !out.lots.some((x) => x.id === l.id) ? l.id : 0;
-      out.lots.push({ id, pool: l.pool, amount: l.amount, at: Math.min(l.at, now), from: l.from === 'chest' ? 'chest' : 'wallet' });
+      out.lots.push({ id, pool: l.pool, amount: l.amount, at: Math.min(l.at, now), from: l.from === 'chest' ? 'chest' : 'wallet', ...(Number.isFinite(l.usd) && l.usd > 0 ? { usd: l.usd } : {}), ...(Number.isFinite(l.lk) && l.lk > 0 ? { lk: l.lk } : {}) });
     }
     out.next = Math.max(num(Math.floor(s.next), 1), 1, ...out.lots.map((l) => l.id + 1));
     for (const l of out.lots) if (!l.id) l.id = out.next++;

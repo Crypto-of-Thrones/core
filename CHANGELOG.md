@@ -6,6 +6,45 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-06
+
+### Changed
+
+- `programs/`: a new build of the on-chain program, with new instructions for a mode that is not
+  open in the game yet. The existing instructions are unchanged. `security.txt` names `v0.1.11`. Verifiable build hashes in
+  the release notes. `programs/scripts/verifiable-build.sh` exits 1 when a `SET-AT-DEPLOY`
+  placeholder is left in the binary.
+- `web/js/ledgerverify.js`: `checkAnchor` reads the `settle_epoch` of this epoch in a multi-epoch
+  transaction; the in-game verifier holds every anchor to the anchoring window (`anchorLate`); a
+  proof check that throws, answers nothing or answers an error fails the Merkle step.
+- `web/js/ledgerverify.js`: timed draws bind the exact drand round the act records; an action draw
+  bound past `BIND_SLACK_MS` reads `sig`, and more than five minutes past its act it fails.
+- `tools/verify/verify.mjs`: with `--mainnet`, a ledger not read from the official game API exits
+  3 on any hidden entry or pending anchor; a `--from` or `--days` run that did not reach seq 1 is
+  never final (`window`).
+- Rule code of the live game: Hero Stake (`web/js/herostake.js`), stake locks and US$ tiers, World
+  Boss, gear Upgrade and fusion, Duel, Market and auction rules.
+
+### Added
+
+- `KNOWN_LATE_ANCHORS`: the one mainnet anchor that landed past its window (epoch 498959) reads
+  `UNCHECKED` and `NOT VERIFIED` (exit 3), never `ok`. Any other late anchor stays refused.
+- `tools/verify/verify.mjs --descent-log`: replays a Dungeon Descent run from the player's input
+  log.
+- README: threat model section and the largest accepted backdate (3 h 25 min).
+
+### Fixed
+
+- External reports: the null ledger salt (VH2-42), the multi-epoch anchor, the in-game late anchor,
+  `heroBefore` after a rank up, VERIFIER-ARK-BINDING, VERIFIER-OFFER-SOL, VERIFIER-WHEEL-FREE,
+  VERIFIER-BATCH-K, VERIFIER-HUNTLIVE-CAP, VERIFIER-HERO-QUOTE and VERIFIER-BIND-PIN, listed with
+  their researchers in the release notes. Each was checked against the public ledgers of both
+  networks and refuses no honest entry.
+- The v0.1.10 notes listed VH2-47 (late anchor) under `web/js/ledgerverify.js`; it is enforced by
+  `tools/verify/verify.mjs`.
+
+Release notes: [docs/releases/v0.1.11.md](docs/releases/v0.1.11.md).
+
 ## [0.1.10] - 2026-12-03
 
 ### Changed

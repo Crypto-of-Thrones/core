@@ -1,4 +1,4 @@
-import { HEROES, RARITIES, BOXES, BOX_COINS_BASE } from './data.js';
+import { RARITIES, BOXES, BOX_COINS_BASE, heroPool } from './data.js';
 
 const RARITY_ORDER = Object.keys(RARITIES);
 
@@ -12,7 +12,7 @@ export function pickRarity(u, floor = 'common') {
 
 export function pickHero(uRarity, uHero, floor) {
   const rarity = pickRarity(uRarity, floor);
-  const pool = Object.keys(HEROES).filter((k) => HEROES[k].rarity === rarity);
+  const pool = heroPool(rarity);
   return pool[Math.min(pool.length - 1, Math.floor(uHero * pool.length))];
 }
 

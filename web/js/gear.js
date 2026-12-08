@@ -1,10 +1,29 @@
-import { GEAR, GEAR_SLOTS, GEAR_POWER, EQUIP_COOL, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
+import { GEAR, GEAR_SLOTS, GEAR_POWER, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
 import { trainedMark } from './training.js';
-import { forgeBonus, forgeLevelOf, rushPrice } from './expedition.js';
+import { FORGE_MAX, forgeBonus, forgeLevelOf, rushPrice } from './expedition.js';
 import { t } from './i18nsafe.js';
 import { horseBonus, horsePower, mountOf } from './horses.js';
 
 export const SLOTS = Object.keys(GEAR_SLOTS);
+
+export const GEAR_UPGRADE = {
+  levels: [10000, 10000, 10000],
+  size: 2,
+  max: FORGE_MAX,
+  slots: 2,
+  hours: { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5, mythic: 6 },
+  tierMult: 2,
+};
+
+export const upgradeLevelOf = (g) => Math.min(GEAR_UPGRADE.levels.length, Math.max(0, Math.floor(Number(g?.upgradeLevel)) || 0));
+
+export const isId = (x) => typeof x === 'string' && !!x;
+
+export const normalizeUpgrades = (list) => (Array.isArray(list) ? list : [])
+  .filter((j) => j && isId(j.id) && SLOTS.includes(j.slot) && RARITIES[j.rarity] && Number.isSafeInteger(j.to) && j.to >= 1
+    && j.to <= GEAR_UPGRADE.max && Number.isSafeInteger(j.start) && Number.isSafeInteger(j.end))
+  .slice(0, GEAR_UPGRADE.slots)
+  .map(({ id, slot, rarity, to, start, end }) => ({ id, slot, rarity, to, start, end }));
 
 export const JEWEL_KEYS = Object.keys(JEWEL_SLOTS);
 
@@ -12,13 +31,16 @@ export const ALL_SLOTS = [...SLOTS, ...JEWEL_KEYS];
 
 export const isJewel = (pieceOrSlot) => !!JEWEL_SLOTS[typeof pieceOrSlot === 'string' ? pieceOrSlot : pieceOrSlot?.slot];
 
-export const tierPlate = (piece) => (isJewel(piece) ? `<i class="gr-tier" aria-hidden="true">T${forgeLevelOf(piece.forge)}</i>` : '');
+export const tierPlate = (piece) => (isJewel(piece) || forgeLevelOf(piece?.forge) ? `<i class="gr-tier" aria-hidden="true">T${forgeLevelOf(piece.forge)}</i>` : '');
 
 const ORDER = Object.keys(RARITIES);
 
 export const gearDef = (piece) => {
   const d = GEAR[piece?.slot]?.[piece?.rarity] || JEWELRY[piece?.slot]?.[piece?.rarity] || null;
-  return piece?.forge ? forgeBonus(d, piece.forge) : d;
+  if (!piece?.forge || !d) return d;
+  if (isJewel(piece)) return forgeBonus(d, piece.forge);
+  const m = GEAR_UPGRADE.tierMult ** forgeLevelOf(piece.forge);
+  return { ...d, atk: d.atk * m, def: d.def * m, hp: d.hp * m };
 };
 
 export const gearArt = (slot, rarity) => `gear/${slot}_${rarity}.png`;
@@ -44,7 +66,7 @@ export function normalizeGear(g) {
       if (!p || typeof p.id !== 'string' || seen.has(p.id) || !gearDef(p)) continue;
       seen.add(p.id);
       out.items.push({ id: p.id, slot: p.slot, rarity: p.rarity, ...(Number.isFinite(p.resaleAt) ? { resaleAt: p.resaleAt } : {}) });
-      const lvl = isJewel(p) ? forgeLevelOf(p.forge) : 0;
+      const lvl = forgeLevelOf(p.forge);
       if (lvl) out.items.at(-1).forge = lvl;
     }
   }
@@ -62,10 +84,13 @@ export function normalizeGear(g) {
     }
     if (Object.keys(keep).length) out.mercs[mid] = keep;
   }
-  for (const s of ALL_SLOTS) if (Number.isSafeInteger(g.cool?.[s])) (out.cool ||= {})[s] = g.cool[s];
+  const level = upgradeLevelOf(g);
+  if (level) out.upgradeLevel = level;
+  const jobs = normalizeUpgrades(g.upgrades);
+  if (jobs.length) out.upgrades = jobs;
   const n = Math.floor(Number(g.next));
   out.next = Number.isFinite(n) && n > 0 ? n : 1;
-  for (const p of out.items) { const k = Number(p.id.replace(/^g/, '')); if (Number.isFinite(k) && k >= out.next) out.next = k + 1; }
+  for (const p of [...out.items, ...(out.upgrades || [])]) { const k = Number(p.id.replace(/^g/, '')); if (Number.isFinite(k) && k >= out.next) out.next = k + 1; }
   return out;
 }
 
@@ -199,13 +224,10 @@ export function equipBlock(g, pieceId, mercId = null, now = Date.now()) {
   return (mercId == null || mercId === 'hero') && heroSlotCool(g, p.slot, now) ? 'gearCool' : '';
 }
 
-export const heroSlotCool = (g, slot, now = Date.now()) => {
-  const u = g?.cool?.[slot];
-  return Number.isSafeInteger(u) && u > now ? u : 0;
-};
+export const heroSlotCool = (g, slot, now = Date.now()) => 0;
 
 function coolSlot(g, slot, now) {
-  (g.cool ||= {})[slot] = now + EQUIP_COOL.hours * 3600e3;
+  if (g.cool) { delete g.cool[slot]; if (!Object.keys(g.cool).length) delete g.cool; }
 }
 
 export function unequipSlot(g, slot, mercId = null, now = Date.now()) {
@@ -221,6 +243,22 @@ export function unequipSlot(g, slot, mercId = null, now = Date.now()) {
   delete m[slot];
   if (!Object.keys(m).length) delete g.mercs[mercId];
   return true;
+}
+
+export const UNEQUIP_RARITY_MAX = 200;
+
+export function unequipRarityPlan(g, rarity, canTake, max = UNEQUIP_RARITY_MAX) {
+  const byId = new Map((g?.items || []).map((p) => [p.id, p]));
+  const out = [];
+  for (const [mid, slots] of Object.entries(g?.mercs || {})) {
+    if (!canTake(mid)) continue;
+    for (const s of SLOTS) {
+      const id = slots?.[s];
+      if (id && byId.get(id)?.rarity === rarity) out.push({ piece: id, slot: s, off: mid });
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
 }
 
 function takeOff(g, pieceId) {
@@ -306,8 +344,10 @@ export function riddenFighter(f, horses) {
   return m ? { ...f, atk: f.atk + m.atk, def: f.def + m.def } : f;
 }
 
-export const statSum = (total, trained, gear, mount = 0) => `<b>${total}</b>${trained > 0 || gear > 0 || mount > 0
-  ? `<small class="st-sum">(${total - trained - gear - mount}${trainedMark(trained)}${gearMark(gear)}${mountMark(mount)})</small>` : ''}`;
+export const stakeMark = (n) => (n > 0 ? `<em class="gr-plus" title="${t('gear.mark.stakeTitle', { n }, '+{n} from the Hero Stake')}">+${n}</em>` : '');
+
+export const statSum = (total, trained, gear, mount = 0, stake = 0) => `<b>${total}</b>${trained > 0 || gear > 0 || mount > 0 || stake > 0
+  ? `<small class="st-sum">(${total - trained - gear - mount - stake}${trainedMark(trained)}${gearMark(gear)}${mountMark(mount)}${stakeMark(stake)})</small>` : ''}`;
 
 export function heroPower(hero) {
   const d = HEROES[hero.key];

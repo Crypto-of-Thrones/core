@@ -1,4 +1,4 @@
-import { HEROES, JOUST, RARITIES, HORSES } from './data.js';
+import { HEROES, JOUST, RARITIES, HORSES, OPEN_HERO_KEYS } from './data.js';
 import { combatStats, mixSeed, seeded, maxEnergyOf } from './hunt.js';
 import { pvpFighter, pvpArmor, gearDef, ALL_SLOTS } from './gear.js';
 import { SERVER_MODE } from './buildprofile.js';
@@ -90,7 +90,7 @@ export function rivalLord(seed, rating, squad, power) {
   const name = RIVALS[Math.floor(rng() * RIVALS.length)];
   const r = Math.max(JOUST.floor, Math.round(rating + (rng() * 2 - 1) * JOUST.band));
   const base = (key) => power({ key, level: 1 });
-  const free = new Set(Object.keys(HEROES));
+  const free = new Set(OPEN_HERO_KEYS);
   const roster = [];
   const add = (key, want) => {
     free.delete(key);

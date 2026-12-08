@@ -99,6 +99,7 @@ const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 export const HERO_ATTACK_MS = {
   aryna: 645, brielle: 645, cersa: 645, daenara: 645, frost: 645, grom: 645, holdur: 645, kael: 645, khar: 645,
   lionguard: 645, maren: 645, melara: 645, raider: 645, recruit: 645, theo: 645, tyrus: 645, wildling: 645, woodsman: 645,
+  stoneward: 645, stormfletch: 645, brightmantle: 645,
 };
 export const FOE_EMERGE_MS = { burrower: 820 };
 
@@ -106,6 +107,7 @@ export const ATTACK = {
   kael: 'slash', aryna: 'slash', grom: 'slash', brielle: 'slash', holdur: 'slash', recruit: 'slash', lionguard: 'slash',
   daenara: 'fire', melara: 'holy', tyrus: 'bomb', cersa: 'bomb', theo: 'axe', raider: 'axe', khar: 'axe',
   frost: 'frost', wildling: 'arrow', woodsman: 'slash', maren: 'frost',
+  stoneward: 'slash', stormfletch: 'arrow', brightmantle: 'holy',
 };
 export const SPLASH = { bomb: 0.9, fire: 0.7 };
 export const UNDEAD = new Set(['wight', 'walker', 'shadowwolf', 'spider', 'wyrm', 'wraith', 'bear', 'ghoul', 'burrower', 'archer', 'blight', 'warlord',

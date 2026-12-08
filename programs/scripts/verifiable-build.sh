@@ -88,4 +88,5 @@ security_txt="$("$qst" "$out/$LIBRARY.so" 2>&1 || true)"
 
 if [ "$cluster" = "mainnet" ] && [ "$placeholders" != "0" ]; then
   echo "NOT READY FOR MAINNET: $placeholders SET-AT-DEPLOY placeholder(s) left in the binary." >&2
+  exit 1
 fi

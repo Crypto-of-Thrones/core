@@ -150,8 +150,8 @@ export const forgeLevelOf = (v) => Math.min(FORGE_MAX, Math.max(0, Math.floor(Nu
 
 export const forgeUpgradePrice = (level) => FORGE.upgrades[forgeLevelOf(level)] || 0;
 
-export const forgeBonus = (d, level) => {
-  const l = forgeLevelOf(level);
+export const forgeBonus = (d, level, step = 1) => {
+  const l = forgeLevelOf(level) * step;
   if (!d || !l) return d;
   return { ...d, atk: d.atk > 0 ? d.atk + l : 0, def: d.def > 0 ? d.def + l : 0, hp: d.hp > 0 ? d.hp + l : 0 };
 };
