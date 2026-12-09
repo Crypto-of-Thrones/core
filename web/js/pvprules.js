@@ -75,3 +75,21 @@ export async function rowToken(salt, acct) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return Array.from(d.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+export const LIST_SAME = 3;
+
+export function pickSplit(pool, same, u, n, want = LIST_SAME) {
+  const top = pool.slice(0, same);
+  const low = pool.slice(same);
+  const total = Math.min(n, pool.length);
+  const b = Math.min(low.length, Math.max(total - want, total - top.length));
+  const a = total - b;
+  const shuffle = (list, k, off) => {
+    for (let i = 0; i < k; i++) {
+      const j = i + Math.floor(u[off + i] * (list.length - i));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list.slice(0, k);
+  };
+  return [...shuffle(top, a, 0), ...shuffle(low, b, a)];
+}

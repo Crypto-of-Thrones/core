@@ -36,6 +36,7 @@ const ENTER_TIME = 1.1;
 const DRAGON_ROAR = 0.56;
 const DRAGON_FLINCH = 0.18;
 export const WAVES = 10;
+export const BULK_COOLDOWN_MS = 10e3;
 export const WAVE_TIME = 600;
 const WAVE_TIER = 0.2;
 const DUEL_GAP = 2;

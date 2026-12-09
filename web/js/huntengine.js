@@ -105,7 +105,8 @@ export function legRules({ castles, squire, boosts, lots, horses } = {}, hunger 
 export function accountForecast(acct, from, to, warShare, hunger = false) {
   const heroes = (acct?.heroes || []).filter((h) => HEROES[h.key]).map((h) => (['work', 'rest', 'idle'].includes(h.status) ? h : { ...h, status: 'idle' }));
   const ids = new Set(heroes.filter((h) => h.status === 'work' && !brokenOf(h) && !isTrial(h)).map((h) => h.id));
-  return forecastLeg(legInput(heroes, from, to, { live: true, ...legRules(acct, hunger) }), warShare, ids);
+  const realm = acct?.emission > 0 ? { emission: acct.emission, index: REALM_LIVE.index } : null;
+  return forecastLeg(legInput(heroes, from, to, { live: true, ...legRules(acct, hunger), realm }), warShare, ids);
 }
 
 export const LEGACY_CASTLE_BONUS = Object.freeze([0, 10, 25, 40, 60, 80]);
@@ -243,7 +244,7 @@ export function replayHour(engine, fight = []) {
   };
 }
 
-export function legEnergyBreaks(legs) {
+export function legEnergyBreaks(legs, eps = 0) {
   const out = [];
   if (!Array.isArray(legs)) return out;
   for (let i = 0; i + 1 < legs.length; i++) {
@@ -257,7 +258,8 @@ export function legEnergyBreaks(legs) {
       continue;
     }
     const end = new Map(list.map((h) => [h.id, h.energy]));
-    for (const h of b.heroes) if (h && end.has(h.id) && end.get(h.id) !== h.energy) out.push({ leg: i + 1, id: h.id, at: b.from });
+    const same = (x, y) => x === y || (eps > 0 && Math.abs(x - y) <= eps);
+    for (const h of b.heroes) if (h && end.has(h.id) && !same(end.get(h.id), h.energy)) out.push({ leg: i + 1, id: h.id, at: b.from });
   }
   return out;
 }

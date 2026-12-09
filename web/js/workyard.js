@@ -1,0 +1,104 @@
+
+export const YARDS = Object.freeze({ quarry: 'stone', lumber: 'wood' });
+
+export const LEVEL_TARGETS = Object.freeze(['castle', ...Object.keys(YARDS)]);
+
+export const WORKYARD = Object.freeze({
+  workerCost: 1000,
+  rate: 12,
+  levelBonus: 10,
+  storeHours: 24,
+  capBase: 2,
+  castleMax: 8,
+  yardMax: 10,
+  castleCost: Object.freeze([[1000, 1000], [2250, 2250], [4500, 4500], [8000, 8000], [13500, 13500], [21500, 21500], [32500, 32500]].map(Object.freeze)),
+  yardCost: Object.freeze({
+    quarry: Object.freeze([[400, 800], [800, 1500], [1300, 2500], [2000, 4000], [3000, 6000], [4300, 8500], [6000, 11800], [8000, 15800], [10300, 20500]].map(Object.freeze)),
+    lumber: Object.freeze([[800, 400], [1500, 800], [2500, 1300], [4000, 2000], [6000, 3000], [8500, 4300], [11800, 6000], [15800, 8000], [20500, 10300]].map(Object.freeze)),
+  }),
+});
+
+const HOUR = 3600e3;
+const lvl = (x, max) => (Number.isSafeInteger(x) && x >= 1 && x <= max ? x : 1);
+const count = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
+
+export function normalizeWorkyard(r, now = 0) {
+  const src = r && typeof r === 'object' ? r : {};
+  const yards = {};
+  for (const k of Object.keys(YARDS)) {
+    const y = src.yards?.[k] && typeof src.yards[k] === 'object' ? src.yards[k] : {};
+    yards[k] = { workers: count(y.workers), level: lvl(y.level, WORKYARD.yardMax), at: Number.isFinite(y.at) ? y.at : now, held: count(y.held) };
+  }
+  return { castle: lvl(src.castle, WORKYARD.castleMax), stone: count(src.stone), wood: count(src.wood), yards };
+}
+
+export const capOf = (castle) => WORKYARD.capBase + lvl(castle, WORKYARD.castleMax);
+
+export const ratePerHour = (y) => (count(y?.workers) * WORKYARD.rate * (100 + WORKYARD.levelBonus * (lvl(y?.level, WORKYARD.yardMax) - 1))) / 100;
+
+export const storeOf = (y) => Math.floor(ratePerHour(y) * WORKYARD.storeHours);
+
+export function readyOf(y, now) {
+  const made = Math.floor((ratePerHour(y) * Math.max(0, now - y.at)) / HOUR);
+  return Math.max(count(y.held), Math.min(storeOf(y), count(y.held) + made));
+}
+
+function bank(y, now) {
+  y.held = readyOf(y, now);
+  y.at = now;
+}
+
+export function levelCost(target, level) {
+  const list = target === 'castle' ? WORKYARD.castleCost : WORKYARD.yardCost[target];
+  if (!list || !Number.isSafeInteger(level) || level < 1 || level > list.length) return null;
+  return list[level - 1];
+}
+
+export const levelOf = (r, target) => (target === 'castle' ? r.castle : r.yards[target]?.level);
+
+export function hireBlock(r, yard) {
+  if (!Object.hasOwn(YARDS, yard)) return 'yardSite';
+  return r.yards[yard].workers >= capOf(r.castle) ? 'yardCap' : '';
+}
+
+export function hireWorker(r, yard, now) {
+  const y = r.yards[yard];
+  bank(y, now);
+  y.workers += 1;
+  return { from: y.workers - 1, to: y.workers };
+}
+
+export function collectBlock(r, yard, now) {
+  if (!Object.hasOwn(YARDS, yard)) return 'yardSite';
+  return readyOf(r.yards[yard], now) < 1 ? 'yardEmpty' : '';
+}
+
+export function collectYard(r, yard, now) {
+  const y = r.yards[yard];
+  const n = readyOf(y, now);
+  const res = YARDS[yard];
+  r[res] += n;
+  y.held = 0;
+  y.at = now;
+  return { res, n };
+}
+
+export function levelBlock(r, target) {
+  if (!LEVEL_TARGETS.includes(target)) return 'yardSite';
+  const cost = levelCost(target, levelOf(r, target));
+  if (!cost) return 'yardMax';
+  return r.stone < cost[0] || r.wood < cost[1] ? 'yardShort' : '';
+}
+
+export function raiseLevel(r, target, now) {
+  const from = levelOf(r, target);
+  const [stone, wood] = levelCost(target, from);
+  r.stone -= stone;
+  r.wood -= wood;
+  if (target === 'castle') r.castle += 1;
+  else {
+    bank(r.yards[target], now);
+    r.yards[target].level += 1;
+  }
+  return { target, from, to: from + 1, stone, wood };
+}

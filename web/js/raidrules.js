@@ -81,6 +81,11 @@ export const VIGIL_SIGNUP2_FROM = Date.UTC(2026, 11, 5, 18);
 export const VIGIL_SIGNUP2_MS = 24 * 3600e3;
 export const vigilSignupMs = (w) => (w && w.start >= VIGIL_SIGNUP2_FROM ? VIGIL_SIGNUP2_MS : VIGIL_SIGNUP_MS);
 
+export const VIGIL_WEEKDAYS_FROM = Date.UTC(2026, 11, 7, 20);
+export const VIGIL_FIGHT_DAYS = [1, 3, 5];
+const onWeekdays = (w) => !!w && w.start >= VIGIL_WEEKDAYS_FROM;
+const fightDay = (w, at) => !onWeekdays(w) || VIGIL_FIGHT_DAYS.includes(new Date(at).getUTCDay());
+
 const MINUTE = 60e3;
 const WINDOW_ID_RE = /^(\d{4}-\d{2}-\d{2})#1@([01]\d|2[0-3])([0-5]\d)$/;
 const FIXED_ID_RE = /^(\d{4}-\d{2}-\d{2})#([1-9])$/;
@@ -107,11 +112,17 @@ export function fightStartOf(id) {
   return Number(m[2]) <= hours.length ? day + hours[Number(m[2]) - 1] * 3600e3 : null;
 }
 
-const firstFightAt = (w) => (w && Number.isFinite(w.start) && Number.isFinite(w.end) ? Math.floor((w.start + vigilSignupMs(w)) / MINUTE) * MINUTE : NaN);
+const firstFightAt = (w) => {
+  if (!(w && Number.isFinite(w.start) && Number.isFinite(w.end))) return NaN;
+  if (!onWeekdays(w)) return Math.floor((w.start + vigilSignupMs(w)) / MINUTE) * MINUTE;
+  let at = Math.ceil(w.start / MINUTE) * MINUTE;
+  while (!fightDay(w, at)) at += DAY;
+  return at;
+};
 
 const carries = (w, at) => {
   const at0 = firstFightAt(w);
-  return Number.isFinite(at0) && Number.isFinite(at) && at >= at0 && at <= w.end && (at - at0) % DAY === 0;
+  return Number.isFinite(at0) && Number.isFinite(at) && at >= at0 && at <= w.end && (at - at0) % DAY === 0 && fightDay(w, at);
 };
 
 function windowFightAfter(w, now, fought) {
@@ -119,7 +130,7 @@ function windowFightAfter(w, now, fought) {
   if (!Number.isFinite(at0)) return null;
   for (let at = at0 + Math.max(0, Math.floor((now - at0) / DAY)) * DAY; at <= w.end; at += DAY) {
     const f = windowFight(at);
-    if (at > now && !fought.has(f.id)) return f;
+    if (at > now && fightDay(w, at) && !fought.has(f.id)) return f;
   }
   return null;
 }
@@ -139,7 +150,8 @@ export function vigilLastFight(rows, now) {
     const at0 = firstFightAt(w);
     const lim = Math.min(now, w?.end);
     if (!Number.isFinite(at0) || lim < at0) continue;
-    const at = at0 + Math.floor((lim - at0) / DAY) * DAY;
+    let at = at0 + Math.floor((lim - at0) / DAY) * DAY;
+    while (!fightDay(w, at)) at -= DAY;
     if (!best || at > best.at) best = windowFight(at);
   }
   return best;
@@ -153,7 +165,13 @@ export function vigilFightOn(rows, id) {
 }
 
 export function vigilOpenFight(rows, now, done = []) {
-  return earliestOf((rows || []).filter((w) => w && w.start <= now && now < w.end), now, done);
+  const fought = done instanceof Set ? done : new Set(done);
+  const open = (rows || []).filter((w) => w && !onWeekdays(w) && w.start <= now && now < w.end);
+  const weekly = (rows || []).filter(onWeekdays).map((w) => {
+    const f = windowFightAfter(w, now, fought);
+    return f && (w.start <= now || now >= f.at - VIGIL_SIGNUP2_MS) ? f : null;
+  });
+  return [earliestOf(open, now, fought), ...weekly].filter(Boolean).sort((a, b) => a.at - b.at)[0] || null;
 }
 
 export const holdsForFree = (wallet, held) => !!wallet && held >= LEAGUE.freeHold;

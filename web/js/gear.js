@@ -140,6 +140,23 @@ export function strongestPick(mercs, max, min, powerOf, blocked = () => false) {
   return need > 0 ? [...ids, ...strongestIds(mercs.filter(onHunt), need, powerOf, blocked)] : ids;
 }
 
+export const freshAutoRun = () => ({ on: false, path: DUNGEON.paths[0].key, pool: [] });
+
+export function normalizeAutoRun(a) {
+  const r = a && typeof a === 'object' ? a : {};
+  const pool = Array.isArray(r.pool) ? [...new Set(r.pool.filter((x) => typeof x === 'string' && x))].slice(0, DUNGEON.autoPool) : [];
+  return { on: r.on === true, path: pathOf(r.path) ? r.path : DUNGEON.paths[0].key, pool };
+}
+
+export function autoParty(pool, pathKey, powerOf) {
+  const path = pathOf(pathKey);
+  if (!path) return [];
+  const ids = strongestPick([...pool], DUNGEON.party, DUNGEON.minParty, powerOf);
+  if (ids.length < DUNGEON.minParty) return [];
+  const power = ids.reduce((s, id) => s + powerOf(pool.find((x) => x.id === id)), 0);
+  return power >= path.power ? ids : [];
+}
+
 export function partyLuck(pathKey, party) {
   const t = pathOf(pathKey);
   if (!t?.luck) return 0;
@@ -359,6 +376,9 @@ export const REVEAL_MS = 1350;
 export const runLeft = (run, now = Date.now()) => Math.max(0, Math.ceil((run.end - now) / 1000));
 
 export const runDone = (run, now = Date.now()) => now >= run.end;
+
+export const autoCollectable = (runs, now, refusedUntil = new Map(), clock = Date.now()) =>
+  runs.find((r) => runDone(r, now) && !((refusedUntil.get(r.id) || 0) > clock)) || null;
 
 
 export const runDue = (run) => (Number.isFinite(run?.due) ? run.due : run.end);

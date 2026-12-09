@@ -3,6 +3,8 @@ import { t } from './i18nsafe.js';
 
 export const HORSE_RARITIES = Object.keys(HORSES);
 
+export const HORSE_SHOP_OPEN = false;
+
 export const horseDef = (x) => HORSES[typeof x === 'string' ? x : x?.rarity] || null;
 
 export const horseArt = (rarity) => `horses/horse_${rarity}.png`;

@@ -6,6 +6,19 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-09
+
+### Changed
+
+- **Verifier**: changed `web/js/claimref.js`, `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/replay-hunt-test.mjs`, `tools/verify/verify.mjs`.
+- **Rules**: changed `web/js/data.js`, `web/js/gear.js`, `web/js/hero.js`, `web/js/homestead.js`, `web/js/horses.js`, `web/js/hunt.js`, `web/js/huntengine.js`, `web/js/marketrules.js`, `web/js/pvprules.js`, `web/js/raidrules.js`, `web/js/squire.js`; 3 new files; rule modules the verifier imports for modes that are not open in the game yet.
+- **Repository**: changed `README.md`.
+
+### Fixed
+
+- External reports, listed with their researchers in the release notes.
+
 ## [0.1.11] - 2026-12-06
 
 ### Changed

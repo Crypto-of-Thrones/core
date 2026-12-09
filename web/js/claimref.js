@@ -171,7 +171,7 @@ export async function checkClaimRef(e, d, o = {}) {
       const tx = await txOf(o, sig);
       if (!tx) return 'fail';
       if (tx.transaction?.signatures?.[0] !== sig || tx.meta?.err) return 'bad';
-      claim = (await claimedEvents(tx.meta?.logMessages, o.programId))[0] || null;
+      claim = (await claimedEvents(tx.meta?.logMessages, o.programId)).find((c) => c.ledgerRef === ref && c.player === r.to && c.nonce === nonce) || null;
       if (!claim) return 'bad';
     } else if (sig === undefined && typeof r.to === 'string') {
       claim = await findClaim(o, r.to, nonce, ref, e.ts);

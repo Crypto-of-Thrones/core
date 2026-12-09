@@ -655,6 +655,8 @@ export const HOMESTEAD = {
   slots: 20,
   passFields: [2, 3],
   forest: 5,
+  forestOpen: false,
+  prebuilt: true,
   lake: 5,
   crops: {
     barley:  { name: t('data.homestead.crop.barley', null, 'Barley'),   minutes: 20,  yield: 6, value: 1, color: '#d9b45a' },
@@ -663,8 +665,8 @@ export const HOMESTEAD = {
     turnip:  { name: t('data.homestead.crop.turnip', null, 'Turnip'),   minutes: 90,  yield: 5, value: 4, color: '#c98ab8' },
     cabbage: { name: t('data.homestead.crop.cabbage', null, 'Cabbage'), minutes: 120, yield: 4, value: 6, color: '#7fb97a' },
     onion:   { name: t('data.homestead.crop.onion', null, 'Onion'),     minutes: 180, yield: 6, value: 5, color: '#e0a35a' },
-    flax:    { name: t('data.homestead.crop.flax', null, 'Flax'),       minutes: 240, yield: 3, value: 12, color: '#7fa7e0' },
-    hops:    { name: t('data.homestead.crop.hops', null, 'Hops'),       minutes: 480, yield: 3, value: 20, color: '#9fd35f' },
+    flax:    { name: t('data.homestead.crop.flax', null, 'Flax'),       minutes: 240, yield: 3, value: 12, color: '#7fa7e0', retired: true },
+    hops:    { name: t('data.homestead.crop.hops', null, 'Hops'),       minutes: 480, yield: 3, value: 20, color: '#9fd35f', retired: true },
   },
   wood: 2,
   trees: {
@@ -693,16 +695,24 @@ export const HOMESTEAD = {
   },
   grain: ['barley', 'rye', 'oats'],
   recipes: {
-    flour:   { name: t('data.homestead.good.flour', null, 'Flour'),            at: 'mill',    minutes: 10, in: { grain: 3 }, out: 1 },
-    bread:   { name: t('data.homestead.good.bread', null, 'Bread'),            at: 'bakery',  minutes: 20, in: { flour: 2 }, out: 1, energy: 10 },
-    grilled: { name: t('data.homestead.good.grilled', null, 'Grilled Fish'),   at: 'kitchen', minutes: 15, in: { fish: 1, wood: 1 }, out: 1, energy: 12 },
+    flour:   { name: t('data.homestead.good.flour', null, 'Flour'),            at: 'mill',    minutes: 5, in: { grain: 3 }, out: 1 },
+    bread:   { name: t('data.homestead.good.bread', null, 'Bread'),            at: 'bakery',  minutes: 10, in: { flour: 2 }, out: 1, energy: 10 },
+    grilled: { name: t('data.homestead.good.grilled', null, 'Grilled Fish'),   at: 'kitchen', minutes: 15, in: { fish: 1 }, out: 1, energy: 12 },
     pottage: { name: t('data.homestead.good.pottage', null, 'Vegetable Pottage'), at: 'kitchen', minutes: 30, in: { turnip: 1, cabbage: 1, onion: 1 }, out: 2, energy: 16 },
     stew:    { name: t('data.homestead.good.stew', null, 'Fish Stew'),         at: 'kitchen', minutes: 40, in: { fish: 2, onion: 1, bread: 1 }, out: 2, energy: 24 },
+    catfeast:  { name: t('data.homestead.good.catfeast', null, 'Catfish Feast'),     at: 'kitchen', minutes: 60, in: { catfish: 1 }, out: 8, energy: 20 },
+    sturfeast: { name: t('data.homestead.good.sturfeast', null, 'Sturgeon Banquet'), at: 'kitchen', minutes: 90, in: { sturgeon: 1 }, out: 20, energy: 30 },
   },
   batches: [1, 5, 10],
-  batchesFree: 1,
+  batchesFree: 10,
   queue: { free: 1, pass: 5 },
-  food: { required: false, dayCap: 7, barHours: 24, graceUntil: 0 },
+  food: { required: true, dayCap: 7, barHours: 24, graceFrom: Date.UTC(2026, 0, 1), graceUntil: Date.UTC(2026, 11, 9) },
+  auto: {
+    sol: 0.4,
+    days: 30,
+    maxRuns: 200,
+    maxFish: 200,
+  },
 };
 
 export const DUNGEON = {
@@ -719,6 +729,9 @@ export const DUNGEON = {
   ],
   memberLuck: { common: 0, uncommon: 0.01, rare: 0.02, epic: 0.03, legendary: 0.04, mythic: 0.05 },
   maxLuck: 3.25,
+  autoPrice: 0.4,
+  autoPool: 30,
+  autoDays: 30,
 };
 
 export const EXPEDITION = {
@@ -840,6 +853,7 @@ export const MARKET = {
   heroFloorMint: { epic: 3000, legendary: 5000, mythic: 10000 },
   horseFloor: 500,
   gearFloor: { common: 200, uncommon: 400, rare: 600, epic: 800, legendary: 1000, mythic: 1200 },
+  jewelFloor: { epic: 4000, legendary: 8000, mythic: 16000 },
   horseTrade: true,
   squireFloorPct: 0.8,
   squireTop: 10000000,

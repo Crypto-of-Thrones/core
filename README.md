@@ -285,7 +285,13 @@ Every hour the server closes an **epoch**: each account's range of entries becom
 (`COT-LEDGER-LEAF-v1`, account, first and last seq, head hash), the leaves form a Merkle tree
 (domain-separated: `0x00` prefix for leaves, `0x01` for nodes), and the epoch hash chains the root
 to the previous epoch (`COT-LEDGER-EPOCH-v1`). The epoch is then anchored on Solana: on mainnet
-through the program's `settle_epoch` instruction, on the devnet beta through a Memo transaction.
+through the program's `settle_epoch` instruction. The devnet beta anchored through a Memo
+transaction until epoch 498515 and through `settle_epoch` from epoch 498516 on.
+When a chain moves from Memo anchors to `settle_epoch` anchors, its first settled epoch starts a
+new segment at the genesis value, because the program's first `settle_epoch` must chain to
+genesis. The last hash of the earlier segment stays committed: a realm entry of kind
+`ledgerSegment` (fields `epoch`, `prevEpoch`, `prevHash`) records it inside a leaf of the new
+segment. The devnet beta has one such restart, at epoch 498516.
 `web/js/ledgerverify.js` checks the leaf, the Merkle path, the epoch hash and the anchoring
 transaction.
 

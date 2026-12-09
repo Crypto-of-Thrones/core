@@ -12,6 +12,9 @@ import { REALM_LIVE } from '../web/js/realmlive.js';
 import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM } from '../web/js/huntengine.js';
 import { replayInput } from './replay-hunt.mjs';
 
+const { HOMESTEAD } = await import('../web/js/data.js');
+HOMESTEAD.food.graceUntil = 0;
+
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 let n = 0;
 const test = async (name, fn) => { await fn(); n++; console.log('ok', name); };

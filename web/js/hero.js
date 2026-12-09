@@ -11,6 +11,11 @@ export const isFreeHero = (hero) => hero?.rarity === 'free';
 
 export const pvpBlock = (hero) => (isFreeHero(hero) ? t('hero.pvp.freeBlock', { name: RANKS.common.name }, 'Open a Hero Box to become a {name} and fight in PvP') : '');
 
+export const DESCENT_MIN_RANK = 'uncommon';
+
+export const descentBlock = (hero) => (rank(hero?.rarity) >= rank(DESCENT_MIN_RANK) ? ''
+  : t('hero.descent.minBlock', { name: RANKS[DESCENT_MIN_RANK].name }, 'The Dungeon Descent needs an Uncommon Hero or better ({name} and up). Open Hero Boxes to rank up your Hero.'));
+
 export const nextRarity = (r) => ORDER[rank(r) + 1] || null;
 
 export const boxChance = (r) => RANKS[r].weight / TOTAL;

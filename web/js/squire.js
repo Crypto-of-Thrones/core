@@ -109,3 +109,13 @@ export function squireFullPrice(cfg, sold, usdRef) {
   if (!(cfg.usd > 0 && usdRef > 0 && Number.isFinite(tokens) && tokens >= 1)) return squirePrice(cfg, sold);
   return Math.ceil(Math.round(tokens * 1e6) / 1e6);
 }
+
+export function squireMeal(heroes, goods, dishes, { hunger, starving, ratio }) {
+  if (!hunger) return null;
+  const dish = dishes.find((k) => goods?.[k] > 0);
+  if (!dish) return null;
+  const hero = heroes
+    .filter((h) => (h.status === 'rest' || h.status === 'idle') && !h.trial && starving(h))
+    .sort((a, b) => ratio(a) - ratio(b))[0];
+  return hero ? { hero, dish } : null;
+}

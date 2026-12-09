@@ -28,11 +28,15 @@ export const taskMs = (site, item, rarity) => Math.round((baseMin(site, item) * 
 
 export const taskYield = (site, item, rarity) => Math.max(1, Math.round(baseHaul(site, item) * workerDef(rarity).yield));
 
+const startBuildings = () => (HOMESTEAD.prebuilt ? Object.fromEntries(Object.keys(HOMESTEAD.buildings).map((k) => [k, { end: 0 }])) : {});
+
 export const freshHomestead = () => ({
   workers: [], next: 1, tasks: [], tnext: 1, barn: { crops: {}, wood: 0, fish: {}, goods: {} }, catches: [], best: {}, seeded: false,
-  buildings: {}, jobs: [], knext: 1, meals: { day: 0, fed: {} },
+  buildings: startBuildings(), jobs: [], knext: 1, meals: { day: 0, fed: {} },
+  auto: { owned: false, plots: {} },
 });
 
+const DAY_MS = 864e5;
 const ID = /^[A-Za-z0-9_:-]{1,64}$/;
 const posInt = (x) => Number.isSafeInteger(x) && x > 0;
 const count = (x) => { const n = Math.floor(Number(x)); return Number.isFinite(n) && n > 0 ? n : 0; };
@@ -76,7 +80,7 @@ export function normalizeHomestead(r) {
   out.tnext = nextId(r.tnext, out.tasks, 't');
   const b = r.barn && typeof r.barn === 'object' ? r.barn : {};
   out.barn = { crops: counts(b.crops, CROPS), wood: count(b.wood), fish: counts(b.fish, FISH), goods: counts(b.goods, GOODS) };
-  for (const k of BUILDINGS) { const e = r.buildings?.[k]?.end; if (Number.isFinite(e)) out.buildings[k] = { end: e }; }
+  if (!HOMESTEAD.prebuilt) for (const k of BUILDINGS) { const e = r.buildings?.[k]?.end; if (Number.isFinite(e)) out.buildings[k] = { end: e }; }
   const jids = new Set();
   const jbld = {};
   for (const j of Array.isArray(r.jobs) ? r.jobs : []) {
@@ -95,6 +99,16 @@ export function normalizeHomestead(r) {
   out.catches = (Array.isArray(r.catches) ? r.catches : []).filter(okFish).slice(0, CATCH_LOG).map((f) => ({ sp: f.sp, cm: f.cm, kg: f.kg, at: Number.isFinite(f.at) ? f.at : 0 }));
   for (const sp of FISH) if (okFish({ sp, ...r.best?.[sp] })) out.best[sp] = { cm: r.best[sp].cm, kg: r.best[sp].kg };
   out.seeded = r.seeded === true;
+  out.auto.owned = r.auto?.owned === true;
+  if (Number.isFinite(r.auto?.at)) out.auto.at = r.auto.at;
+  if (Number.isFinite(r.auto?.until)) out.auto.until = r.auto.until;
+  else if (out.auto.owned && Number.isFinite(out.auto.at)) out.auto.until = out.auto.at + HOMESTEAD.auto.days * DAY_MS;
+  for (const [k, item] of Object.entries(r.auto?.plots && typeof r.auto.plots === 'object' ? r.auto.plots : {})) {
+    const m = /^(field|lake):(\d{1,2})$/.exec(k);
+    if (m && Number(m[2]) < SITES[m[1]] && validItem(m[1], item)) out.auto.plots[k] = item;
+    const b = /^([a-z]+):0$/.exec(k);
+    if (b && BUILDINGS.includes(b[1]) && autoCookRecipe(b[1], item)) out.auto.plots[k] = item;
+  }
   return out;
 }
 
@@ -115,10 +129,12 @@ export function assignBlock(r, workerId, site, slot, item, pass = false) {
   if (!r.workers.some((w) => w.id === workerId)) return 'worker';
   if (taskOf(r, workerId)) return 'busy';
   if (!Object.hasOwn(SITES, site)) return 'site';
+  if (site === 'forest' && !HOMESTEAD.forestOpen) return 'site';
   if (!Number.isSafeInteger(slot) || slot < 0 || slot >= SITES[site]) return 'slot';
   if (!pass && passPlot(site, slot)) return 'pass';
   if (slotTask(r, site, slot)) return 'taken';
   if (!validItem(site, item)) return 'item';
+  if (site === 'field' && HOMESTEAD.crops[item].retired) return 'item';
   return '';
 }
 
@@ -221,7 +237,10 @@ export function hireHero(r, h) {
   return w;
 }
 
-export const dismissBlock = (r, id) => (r.workers.some((w) => w.id === id) ? '' : 'worker');
+export function dismissBlock(r, id) {
+  if (!r.workers.some((w) => w.id === id)) return 'worker';
+  return taskOf(r, id) ? 'busy' : '';
+}
 
 export const dismissHero = (r, id) => r.workers.splice(r.workers.findIndex((w) => w.id === id), 1)[0];
 
@@ -240,7 +259,7 @@ export const ownedHeroes = (st) => [
 ];
 
 export function barnValue(r) {
-  let v = r.barn.wood * HOMESTEAD.wood;
+  let v = 0;
   for (const [k, n] of Object.entries(r.barn.crops)) v += n * HOMESTEAD.crops[k].value;
   for (const [k, n] of Object.entries(r.barn.fish)) v += n * HOMESTEAD.fish[k].value;
   return v;
@@ -343,9 +362,14 @@ export const fedToday = (r, heroId, now) => (r.meals.day === mealDay(now) ? r.me
 
 export const hungerBarMs = () => HOMESTEAD.food.barHours * 3600000;
 
-export const fedEnd = (h) => Math.max(Number(h?.fedUntil) || 0, Number(HOMESTEAD.food.graceUntil) || 0);
+export const nextFoodReset = (now) => mealDay(now) * 86400000;
 
-export const hungerMsLeft = (h, now) => Math.max(0, fedEnd(h) - now);
+export const fedEnd = (h, now) => {
+  const grace = Number(now) >= (Number(HOMESTEAD.food.graceFrom) || 0) ? Number(HOMESTEAD.food.graceUntil) || 0 : 0;
+  return Math.max(Number(h?.fedUntil) || 0, grace);
+};
+
+export const hungerMsLeft = (h, now) => Math.max(0, fedEnd(h, now) - now);
 
 export const hungerLeft = (h, now) => Math.min(1, hungerMsLeft(h, now) / hungerBarMs());
 
@@ -359,7 +383,7 @@ export function eatBlock(r, h, max, dish, now, cap, hunger = false) {
   if (!DISHES.includes(dish)) return 'dish';
   if (!(r.barn.goods[dish] > 0)) return 'none';
   if (h.trial) return 'trial';
-  if (hunger) return !['rest', 'idle'].includes(h.status) ? 'status' : hungerMsLeft(h, now) > hungerBarMs() - 60000 ? 'ate' : '';
+  if (hunger) return !['rest', 'idle'].includes(h.status) ? 'status' : hungerMsLeft(h, now) > 0 ? 'ate' : '';
   if (h.status !== 'rest') return 'status';
   if (!(h.energy < max)) return 'full';
   return fedToday(r, h.id, now) >= cap ? 'cap' : '';
@@ -370,7 +394,7 @@ export const mealEnergy = (r, heroId, dish, now, cap, hunger = false) => (hunger
 export function eatDish(r, h, max, dish, now, cap, hunger = false) {
   if (!--r.barn.goods[dish]) delete r.barn.goods[dish];
   if (hunger) {
-    h.fedUntil = now + hungerBarMs();
+    h.fedUntil = nextFoodReset(now);
     delete h.ate;
     return { hero: h.id, dish, energy: 0, after: h.energy, ate: true, fedUntil: h.fedUntil };
   }
@@ -382,3 +406,126 @@ export function eatDish(r, h, max, dish, now, cap, hunger = false) {
   if (h.energy >= max && !h.hold) { h.status = 'idle'; h.castle = false; }
   return { hero: h.id, dish, energy: pts, after: h.energy };
 }
+
+
+export const autoOwned = (r, now = Date.now()) => r?.auto?.owned === true && !(now >= r.auto.until);
+
+export const autoUntil = (r) => (r?.auto?.owned !== true ? 0 : Number.isFinite(r.auto.until) ? r.auto.until : Infinity);
+
+export function buyAutoDays(r, now) {
+  const live = autoOwned(r, now) && Number.isFinite(r.auto.until);
+  if (!autoOwned(r, now)) r.auto.at = now;
+  r.auto.owned = true;
+  r.auto.until = (live ? r.auto.until : now) + HOMESTEAD.auto.days * DAY_MS;
+  return r.auto.until;
+}
+
+export const autoKey = (site, slot) => `${site}:${slot}`;
+
+export const autoItem = (r, site, slot) => r?.auto?.plots?.[autoKey(site, slot)] || null;
+
+export function autoSetBlock(r, site, slot, item, pass = false, now = Date.now()) {
+  if (!autoOwned(r, now) && !(item === null && r?.auto?.owned === true)) return 'auto';
+  if (BUILDINGS.includes(site)) return slot !== 0 ? 'slot' : item === null || autoCookRecipe(site, item) ? '' : 'item';
+  if (site !== 'field' && site !== 'lake') return 'site';
+  if (!Number.isSafeInteger(slot) || slot < 0 || slot >= SITES[site]) return 'slot';
+  if (item === null) return '';
+  if (!pass && passPlot(site, slot)) return 'pass';
+  return validItem(site, item) ? '' : 'item';
+}
+
+export function setAutoPlot(r, site, slot, item) {
+  if (item === null) delete r.auto.plots[autoKey(site, slot)];
+  else r.auto.plots[autoKey(site, slot)] = item;
+  return { site, slot, item };
+}
+
+export const autoCookRecipe = (bld, recipe) => typeof recipe === 'string' && Object.hasOwn(HOMESTEAD.recipes, recipe) && HOMESTEAD.recipes[recipe].at === bld;
+
+
+const autoPlots = (r, site) => Object.entries(r.auto.plots)
+  .filter(([k]) => k.startsWith(`${site}:`)).map(([k, item]) => ({ slot: Number(k.slice(site.length + 1)), item })).sort((a, b) => a.slot - b.slot);
+
+function autoWorker(r, prev, at, now) {
+  if (prev && r.workers.some((w) => w.id === prev) && !taskOf(r, prev)) return { worker: prev, at };
+  const w = idleWorkers(r)[0];
+  return w ? { worker: w.id, at: now } : null;
+}
+
+export function autoSettle(r, at0, { pass = false } = {}) {
+  const out = { served: [], harvests: [], planted: [], cooked: [], held: [] };
+  if (r?.auto?.owned !== true) return out;
+  const now = Math.min(at0, autoUntil(r));
+  const live = at0 < autoUntil(r);
+  for (const j of r.jobs.filter((x) => now >= x.end).sort((a, b) => a.end - b.end)) out.served.push(serveJob(r, j.id));
+  let runs = 0;
+  for (const { slot, item } of autoPlots(r, 'field')) {
+    for (;;) {
+      const x = slotTask(r, 'field', slot);
+      if (x && now < x.end) break;
+      let prev = null;
+      let at = now;
+      if (x) {
+        if (runs >= HOMESTEAD.auto.maxRuns) break;
+        runs++;
+        out.harvests.push({ ...harvestTask(r, x.id), worker: x.worker, slot, end: x.end });
+        prev = x.worker;
+        at = Math.max(x.end, r.auto.at || 0);
+      }
+      if (!pass && passPlot('field', slot)) break;
+      const w = autoWorker(r, prev, at, now);
+      if (!w || w.at >= autoUntil(r)) break;
+      const t = startTask(r, w.worker, 'field', slot, item, w.at);
+      out.planted.push({ task: t.id, worker: w.worker, site: 'field', slot, item, start: t.start, end: t.end, n: t.n });
+    }
+  }
+  for (const { slot } of autoPlots(r, 'lake')) {
+    if (!live) break;
+    if (slotTask(r, 'lake', slot)) continue;
+    const w = autoWorker(r, null, now, now);
+    if (!w) break;
+    const t = startTask(r, w.worker, 'lake', slot, 'fish', now);
+    out.planted.push({ task: t.id, worker: w.worker, site: 'lake', slot, item: 'fish', start: t.start, end: t.end, n: t.n });
+  }
+  const cap = queueCap(pass);
+  const sizes = [...HOMESTEAD.batches].sort((a, b) => b - a);
+  for (const bld of BUILDINGS) {
+    const recipe = r.auto.plots[autoKey(bld, 0)];
+    if (!recipe || !live) continue;
+    while (jobsAt(r, bld).length < cap) {
+      const n = sizes.find((b) => !cookBlock(r, recipe, b, now, cap));
+      if (!n) break;
+      const { job } = startCook(r, recipe, n, now);
+      out.cooked.push({ job: job.id, recipe, n, start: job.start, end: job.end });
+    }
+  }
+  return out;
+}
+
+export function autoFishTrips(r, at0) {
+  const out = { trips: [], planted: [], n: 0 };
+  if (r?.auto?.owned !== true) return out;
+  const now = Math.min(at0, autoUntil(r));
+  for (const { slot } of autoPlots(r, 'lake')) {
+    for (;;) {
+      const x = slotTask(r, 'lake', slot);
+      if (!x || now < x.end || out.n + x.n > HOMESTEAD.auto.maxFish) break;
+      closeTask(r, x.id);
+      out.trips.push({ task: x.id, worker: x.worker, slot, n: x.n, end: x.end });
+      out.n += x.n;
+      const w = autoWorker(r, x.worker, Math.max(x.end, r.auto.at || 0), now);
+      if (!w || w.at >= autoUntil(r)) break;
+      const t = startTask(r, w.worker, 'lake', slot, 'fish', w.at);
+      out.planted.push({ task: t.id, worker: w.worker, site: 'lake', slot, item: 'fish', start: t.start, end: t.end, n: t.n });
+    }
+  }
+  return out;
+}
+
+export const autoDue = (r, now, opts) => {
+  if (r?.auto?.owned !== true) return false;
+  const o = autoSettle(structuredClone(r), now, opts);
+  return o.served.length + o.harvests.length + o.planted.length + o.cooked.length > 0;
+};
+
+export const autoFishDue = (r, now) => r?.auto?.owned === true && autoPlots(r, 'lake').some(({ slot }) => { const x = slotTask(r, 'lake', slot); return !!x && Math.min(now, autoUntil(r)) >= x.end; });

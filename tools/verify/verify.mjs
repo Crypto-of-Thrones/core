@@ -308,6 +308,7 @@ export function recordReader(o, fetchFn) {
   return async (kind, refs) => (kind === 'fightCommit' && Number.isSafeInteger(refs.day) ? commitOf(refs.day)
     : kind === 'fightCommitProof' && Number.isSafeInteger(refs.seq) && refs.seq > 0 ? get(`/ledger/realm/proof/${refs.seq}`)
     : kind === 'lotteryDraw' && Number.isSafeInteger(refs.day) ? get(`/lottery/${refs.day}`)
+    : kind === 'horseBet' && Number.isSafeInteger(refs.day) ? get(`/horsebet/${refs.day}`)
     : kind === 'bossPrize' && /^[a-z_]{1,40}-\d{1,15}$/.test(refs.event || '') ? boss(refs.event)
       : kind === 'vigilPrize' && /^\d{4}-\d{2}-\d{2}#[1-9](@\d{4})?$/.test(refs.fight || '') ? get(`/vigil/${refs.fight.replace('#', '-')}`)
         : null);
