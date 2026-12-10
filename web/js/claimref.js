@@ -135,7 +135,11 @@ async function findPaid(o, wallet, ts, match) {
     }
     if (list.length < 1000) return null;
   }
-  return null;
+  throw new ScanCapped();
+}
+
+class ScanCapped extends Error {
+  constructor() { super(`claim search stopped after ${SCAN_PAGES} pages of signatures`); }
 }
 
 const findClaim = (o, wallet, nonce, ref, ts) => findPaid(o, wallet, ts, async (tx) =>
@@ -158,7 +162,7 @@ export async function checkClaimRef(e, d, o = {}) {
   const r = d?.refs || {};
   if (!CLAIM_KIND.test(e.kind) || !o.rpc || !o.programId) return null;
   if (r.bridge) {
-    try { return await checkBridge(e, d, o); } catch { return 'fail'; }
+    try { return await checkBridge(e, d, o); } catch (err) { return err instanceof ScanCapped ? 'unchecked' : 'fail'; }
   }
   if (r.ledgerSalt == null && e.ts >= LEDGER_REF_SALT_FROM) return 'bad';
   let ref;
@@ -178,7 +182,7 @@ export async function checkClaimRef(e, d, o = {}) {
     }
     if (!claim) return 'pending';
     return claim.ledgerRef === ref && claim.player === r.to && claim.nonce === nonce && claimPays(claim, r) ? 'ok' : 'bad';
-  } catch {
-    return 'fail';
+  } catch (err) {
+    return err instanceof ScanCapped ? 'unchecked' : 'fail';
   }
 }

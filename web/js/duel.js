@@ -10,6 +10,11 @@ export const DUEL_SCENE = Object.freeze({
 
 export const DUEL_QUEUE = Object.freeze({ timeoutMs: 60 * 60e3, pairDay: 3, perDay: 10 });
 
+export const DUEL_CLOSED = true;
+export const DUEL_CLOSES_AT = Date.parse('2026-12-08T21:00:00Z');
+
+export const duelShut = (now) => DUEL_CLOSED && now >= DUEL_CLOSES_AT;
+
 const DAY_MS = 24 * 3600e3;
 
 export const duelDay = (now) => Math.floor(now / DAY_MS);

@@ -34,6 +34,7 @@ export function parseArgs(argv) {
     } else if (!a.startsWith('--') && !o.pid) o.pid = a;
     else return { error: `unknown argument ${a}` };
   }
+  const programGiven = argv.includes('--program');
   if (o.file) o.limited = false;
   if (!o.pid || !PID_RE.test(o.pid)) return { error: 'the account must be its public audit id (32 characters of a-z and 2-7)' };
   if (o.acct !== undefined && !ACCT_RE.test(o.acct)) return { error: '--acct must be 40 hex characters' };
@@ -42,7 +43,10 @@ export function parseArgs(argv) {
   if (!Number.isSafeInteger(o.days) || o.days < 1) return { error: '--days must be a positive integer' };
   if (o.from && !/^\d{4}-\d{2}-\d{2}$/.test(o.from)) return { error: '--from must be YYYY-MM-DD' };
   if (o.mainnet && !o.rpc) return { error: 'mainnet mode needs --rpc: every anchor must be read on chain' };
-  if (o.mainnet && !MAINNET && o.program === COT_PROGRAM_ID) return { error: 'mainnet mode needs --program (the mainnet cot_core id in the README): this build pins the devnet program id' };
+  if (o.mainnet) {
+    if (!programGiven) o.program = MAINNET_PROGRAM_ID;
+    else if (o.program !== MAINNET_PROGRAM_ID) return { error: `mainnet mode reads only the mainnet cot_core program ${MAINNET_PROGRAM_ID}; --program ${o.program} is not it` };
+  }
   if (o.known !== undefined) {
     const m = /^(\d+):([0-9a-f]{64})$/.exec(o.known);
     if (!m) return { error: '--known must be <seq>:<64 hex hash>' };
@@ -195,7 +199,7 @@ export function rowLabel(r) {
 }
 
 export { ANCHOR_LATE_SLACK_MS, ANCHOR_LATE_FROM_EPOCH, blockTimeReader, anchorLate } from '../../web/js/ledgerverify.js';
-export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null, now = Date.now(), head = null, problem = null } = {}) {
+export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null, now = Date.now(), head = null, problem = null, tailHead } = {}) {
   const leafHidden = new Set();
   const sealed = { epochs: new Map(), leaves: [] };
   const conflicts = new Map();
@@ -225,7 +229,8 @@ export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null
   const context = o.context ? recordReader(o, fetchFn) : undefined;
   const rows = [];
   const chain = await verifyChain(entries);
-  const history = problem || historyProblem(o, entries, head);
+  const tail = tailProblem(entries, tailHead);
+  const history = problem || historyProblem(o, entries, head) || (tail?.fail ? { why: tail.fail } : null);
   for (const e of entries) {
     let r = await verifyEntry(e, entries, { info, merkle, anchor, rulesRef, usdDay, mainnet: !!o.mainnet, duelLog, claimRef, context, ...(o.acct ? { acct: o.acct } : {}) }).catch((err) => ({ status: 'fail', why: err.message, steps: {} }));
     if (r.anchor?.status === 'fail' && !FAIL.has(r.status)) r = { ...r, status: 'fail', why: 'anchor' };
@@ -243,9 +248,10 @@ export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null
   const ok = chain.ok && !history && entries.length > 0 && !rows.some((x) => FAIL.has(x.status));
   const known = knownUnchecked(o, entries);
   const window = o.limited && !entries.some((x) => x.seq === 1);
-  const final = ok && !known && !window && rows.every((x) => x.label === 'PASS');
+  const tailOpen = tail?.notFinal || null;
+  const final = ok && !known && !window && !tailOpen && rows.every((x) => x.label === 'PASS');
   const inert = rows.filter((x) => x.status === 'ok' && x.steps?.rule === 'none').length;
-  const reasons = ok && !final ? [...notFinalReasons(rows), ...(window ? [{ code: 'window' }] : []), ...(known ? [{ code: 'known', why: known }] : [])] : [];
+  const reasons = ok && !final ? [...notFinalReasons(rows), ...(window ? [{ code: 'window' }] : []), ...(known ? [{ code: 'known', why: known }] : []), ...(tailOpen ? [{ code: 'known', why: tailOpen }] : [])] : [];
   return { ok, final, reasons, chain, history, rows, counts, inert };
 }
 
@@ -285,6 +291,7 @@ export function recordReader(o, fetchFn) {
     return ev;
   };
   let commits = null;
+  const realm = new Map();
   const commitOf = async (day) => {
     commits ||= (async () => {
       const byDay = new Map();
@@ -293,6 +300,7 @@ export function recordReader(o, fetchFn) {
         const page = await get(`/ledger/realm?after=${after}&limit=1000`);
         const list = Array.isArray(page?.entries) ? page.entries : [];
         for (const e of list) {
+          if (Number.isSafeInteger(e?.seq)) realm.set(e.seq, e);
           if (e?.kind !== 'fightCommit') continue;
           let d;
           try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { d = null; }
@@ -305,10 +313,18 @@ export function recordReader(o, fetchFn) {
     })();
     return (await commits).get(day) || null;
   };
+  const rangeOf = async (from, to) => {
+    await commitOf(-1);
+    const out = [];
+    for (let s = from; s <= to; s++) { if (!realm.has(s)) return null; out.push(realm.get(s)); }
+    return out;
+  };
   return async (kind, refs) => (kind === 'fightCommit' && Number.isSafeInteger(refs.day) ? commitOf(refs.day)
+    : kind === 'realmRange' && Number.isSafeInteger(refs.from) && Number.isSafeInteger(refs.to) && refs.from > 0 && refs.to >= refs.from && refs.to - refs.from < 10000 ? rangeOf(refs.from, refs.to)
     : kind === 'fightCommitProof' && Number.isSafeInteger(refs.seq) && refs.seq > 0 ? get(`/ledger/realm/proof/${refs.seq}`)
     : kind === 'lotteryDraw' && Number.isSafeInteger(refs.day) ? get(`/lottery/${refs.day}`)
     : kind === 'horseBet' && Number.isSafeInteger(refs.day) ? get(`/horsebet/${refs.day}`)
+    : kind === 'cupWeek' && Number.isSafeInteger(refs.week) && /^[a-z]{1,12}$/.test(refs.division || '') ? get(`/cup/${refs.week}/${refs.division}`)
     : kind === 'bossPrize' && /^[a-z_]{1,40}-\d{1,15}$/.test(refs.event || '') ? boss(refs.event)
       : kind === 'vigilPrize' && /^\d{4}-\d{2}-\d{2}#[1-9](@\d{4})?$/.test(refs.fight || '') ? get(`/vigil/${refs.fight.replace('#', '-')}`)
         : null);
@@ -394,7 +410,7 @@ export function replayTally(rows) {
 
 export function anchorSkipLine(o, rows) {
   const n = `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`;
-  const k = rows.filter((x) => !x.knownLate && (!x.steps?.anchor || x.steps.anchor === 'skip' || x.steps.anchor === 'unchecked')).length;
+  const k = rows.filter((x) => !x.knownLate && (!x.steps?.anchor || x.steps.anchor === 'skip' || x.steps.anchor === 'unchecked' || x.steps.anchor === 'fail')).length;
   if (k) return `NOT VERIFIED: ${k} of ${n} had no anchor read on chain, so nothing ties them to a root the game anchored, and every anchor is required (pass --acct and --rpc, with a proof route that serves the whole leaf; exit code 3)`;
   const pinned = rows.filter((x) => x.knownLate).length;
   if (pinned) return `NOT VERIFIED: ${pinned} of ${n} ${pinned === 1 ? 'is' : 'are'} in an hour anchored late after a recorded outage (a known late anchor), so the hour's root cannot be proven independently (exit code 3)`;
@@ -417,6 +433,8 @@ export function hiddenValueLine(o, rows, entries) {
   if (!k) return null;
   return `NOT VERIFIED: ${k} hidden ${k === 1 ? 'entry' : 'entries'} the public view does not let this run check (${v} ${v === 1 ? 'shows' : 'show'} a value change): the ledger was not read from the official game API (${OFFICIAL_MAINNET_BASE}; ${o.file ? 'a --file run' : `--base ${o.base}`}), so a hidden entry binds neither kind nor value, and --mainnet requires every entry checked (the account verifies them in its Statement; exit code 3)`;
 }
+
+export const MAINNET_PROGRAM_ID = 'Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC';
 
 export const OFFICIAL_MAINNET_BASE = 'https://api.cot.gg';
 
@@ -460,7 +478,26 @@ export function checkDescentLog(text, entries) {
 
 export function descentLogLine(d) {
   if (d.ok === true) return `descent log: OK, finish seq ${d.seq} replays to ${d.waves} waves in ${d.ticks} ticks`;
-  return `${d.ok === false ? 'FAIL' : 'UNCHECKED'} descent log${d.seq !== undefined ? ` (finish seq ${d.seq})` : ''}: ${d.why}`;
+  return `${d.ok === false ? 'FAIL' : 'UNCHECKED'} descent log${d.seq !== undefined ? ` (finish seq ${d.seq})` : ''}: ${d.why}${d.ok === false ? '' : ' (exit code 3)'}`;
+}
+
+export async function tailHeadOf(o, fetchFn) {
+  if (!o.file && !(o.mainnet && !officialSource(o))) return undefined;
+  try {
+    const h = await getJson(fetchFn, `${o.mainnet ? OFFICIAL_MAINNET_BASE : o.base}/audit/${o.pid}/head`);
+    return h?.head && Number.isSafeInteger(h.head.seq) && typeof h.head.hash === 'string' ? h.head : null;
+  } catch {
+    return null;
+  }
+}
+
+export function tailProblem(entries, head) {
+  if (head === undefined || !entries.length) return null;
+  if (head === null) return { notFinal: 'the server head could not be read, so this copy is not known to reach it' };
+  const at = entries.find((x) => x.seq === head.seq);
+  if (at && at.hash !== head.hash) return { fail: `seq ${head.seq} does not match the official head hash (another account's or a rewritten history)` };
+  if (entries.at(-1).seq < head.seq) return { notFinal: `the entries end at seq ${entries.at(-1).seq} and the official head is seq ${head.seq}: the entries after it were not checked` };
+  return null;
 }
 
 export async function main(argv, deps = {}) {
@@ -483,7 +520,8 @@ export async function main(argv, deps = {}) {
     return 2;
   }
   const rulesRef = o.rulesRef ?? (deps.rulesRef !== undefined ? deps.rulesRef : codeRef());
-  const v = await verifyAccount(o, entries, { fetchFn, info: deps.info, rulesRef, now, head, problem });
+  const tailHead = await tailHeadOf(o, fetchFn);
+  const v = await verifyAccount(o, entries, { fetchFn, info: deps.info, rulesRef, now, head, problem, tailHead });
   const warning = hiddenWarning(v.rows);
   const noReplay = v.ok ? noReplayLine(v.rows) : null;
   const anchorSkip = v.ok ? anchorSkipLine(o, v.rows) : null;
@@ -496,7 +534,7 @@ export async function main(argv, deps = {}) {
   out(o.json ? JSON.stringify({ pid: o.pid, ok: v.ok, final: v.final, reasons: v.reasons, ...(warning ? { warning } : {}), ...(noReplay ? { noReplay } : {}), ...(anchorSkip ? { anchorSkip } : {}), ...(recordSkip ? { recordSkip } : {}), ...(hiddenValue ? { hiddenValue } : {}), ...(descentLog ? { descentLog } : {}), replay: replayTally(v.rows), chain: v.chain, history: v.history, counts: v.counts, inert: v.inert, entries: v.rows }, null, 2)
     : `${report(o, entries, v)}${noReplay ? `\n${noReplay}` : ''}${anchorSkip ? `\n${anchorSkip}` : ''}${recordSkip ? `\n${recordSkip}` : ''}${hiddenValue ? `\n${hiddenValue}` : ''}${descentLog ? `\n${descentLogLine(descentLog)}` : ''}`);
   if (descentLog?.ok === false) return 1;
-  return v.ok ? (noReplay || anchorSkip || recordSkip || hiddenValue ? 3 : 0) : 1;
+  return v.ok ? (noReplay || anchorSkip || recordSkip || hiddenValue || descentLog?.ok === null ? 3 : 0) : 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) process.exitCode = await main(process.argv.slice(2));

@@ -1,6 +1,6 @@
 import { PVP } from './data.js';
 import { fight, upsetFight } from './hero.js';
-import { fieldPower, fieldLuck, battleId, luckRoll } from './fieldluck.js';
+import { fieldPower, fieldLuck, battleId, luckRoll, sha256 } from './fieldluck.js';
 
 export const H = 3600e3;
 export const DAY = 24 * H;
@@ -75,6 +75,15 @@ export async function rowToken(salt, acct) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return Array.from(d.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+export const LIST_SEAL = 'COT-PVP-LIST-v2';
+export const SPLIT_SEAL = 'COT-PVP-SPLIT-v2';
+export function listCommit(label, list, salt, body) {
+  const d = sha256(new TextEncoder().encode(`${label}\n${list}\n${salt}\n${JSON.stringify(body)}`));
+  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export const splitFlags = (rows, pool, same) => rows.map((tk) => [tk, pool.indexOf(tk) < same]);
 
 export const LIST_SAME = 3;
 

@@ -289,8 +289,10 @@ export function startBuild(r, key, now) {
   return { bld: key, wood: d.wood, end: r.buildings[key].end };
 }
 
-const sourcesOf = (key) => (key === 'grain' ? HOMESTEAD.grain
-  : key === 'fish' ? [...FISH].sort((a, b) => HOMESTEAD.fish[a].value - HOMESTEAD.fish[b].value) : [key]);
+const GENERIC_FISH = FISH.filter((sp) => !Object.values(HOMESTEAD.recipes).some((rc) => Object.hasOwn(rc.in, sp)))
+  .sort((a, b) => HOMESTEAD.fish[a].value - HOMESTEAD.fish[b].value);
+
+const sourcesOf = (key) => (key === 'grain' ? HOMESTEAD.grain : key === 'fish' ? GENERIC_FISH : [key]);
 
 const shelf = (r, k) => (k === 'wood' ? null : Object.hasOwn(HOMESTEAD.crops, k) ? r.barn.crops : Object.hasOwn(HOMESTEAD.fish, k) ? r.barn.fish : r.barn.goods);
 
@@ -378,6 +380,15 @@ export const restFedSec = (h, hunger, now, dt) => (!hunger || h.trial ? dt : Mat
 export const restFed = (h, hunger, now) => restFedSec(h, hunger, now, 1) > 0;
 
 export const starvingAt = (h, hunger, now) => !restFed(h, hunger, now);
+
+export const HUNGER_SLOW_FROM = Date.UTC(2026, 11, 9, 14);
+export const HUNGRY_REST = 0.5;
+export const hungerSlowAt = (now) => Number(now) >= HUNGER_SLOW_FROM;
+export const restGainSec = (h, hunger, now, dt, slow = false) => {
+  const fed = restFedSec(h, hunger, now, dt);
+  return slow ? fed + (dt - fed) * HUNGRY_REST : fed;
+};
+export const huntBlockedAt = (h, hunger, now) => !hungerSlowAt(now) && starvingAt(h, hunger, now);
 
 export function eatBlock(r, h, max, dish, now, cap, hunger = false) {
   if (!DISHES.includes(dish)) return 'dish';

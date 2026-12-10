@@ -13,7 +13,12 @@ export const GEAR_UPGRADE = {
   slots: 2,
   hours: { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5, mythic: 6 },
   tierMult: 2,
+  cost: { common: 50, uncommon: 100, rare: 150, epic: 200, legendary: 250, mythic: 300 },
 };
+
+export const GEAR_UPGRADE_PAID_FROM = Date.UTC(2026, 11, 10, 12, 0);
+
+export const upgradeMergePrice = (rarity, ts) => (ts >= GEAR_UPGRADE_PAID_FROM ? GEAR_UPGRADE.cost[rarity] || 0 : 0);
 
 export const upgradeLevelOf = (g) => Math.min(GEAR_UPGRADE.levels.length, Math.max(0, Math.floor(Number(g?.upgradeLevel)) || 0));
 

@@ -3,8 +3,8 @@ import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
 import { REALM_LIVE } from './realmlive.js';
-import { restFedSec, starvingAt, hungerBarMs } from './homestead.js';
-import { horseFarmMap } from './horses.js';
+import { restFedSec, starvingAt, hungerBarMs, hungerSlowAt } from './homestead.js';
+import { horseFarmMap, FUSED_HORSES } from './horses.js';
 import { huntSpan, ruleRateOf, restStep, squirePass, squireModeOf, castleRankOf, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
 
 export const ENGINE_V = 1;
@@ -17,7 +17,24 @@ export const HUNGER_HUNT_FROM = Date.UTC(2026, 10, 27);
 
 export const MINT_NO_E_FROM = Date.UTC(2026, 11, 4, 21);
 
-export const mintNoEAt = (from) => from >= MINT_NO_E_FROM && from < MINT_TIER.convertAt;
+export const MINT_NO_E_UNTIL = Date.UTC(2026, 11, 10, 12);
+
+export const mintNoEAt = (from) => from >= MINT_NO_E_FROM && from < Math.min(MINT_NO_E_UNTIL, MINT_TIER.convertAt);
+
+export const HOLD_FARM = { pct: 10, days: 7, from: Date.UTC(2026, 11, 10) };
+
+export function holdStartOf(withdrawals, heroes) {
+  let last = -Infinity;
+  for (const w of Array.isArray(withdrawals) ? withdrawals : []) {
+    if (w && Number.isFinite(w.t) && w.status !== 'refunded' && w.status !== 'rejected') last = Math.max(last, w.t);
+  }
+  if (last > -Infinity) return last;
+  let first = Infinity;
+  for (const h of Array.isArray(heroes) ? heroes : []) if (Number.isFinite(h?.since)) first = Math.min(first, h.since);
+  return first < Infinity ? first : HOLD_FARM.from;
+}
+
+export const holdFarmAt = (from, holdFrom) => from >= HOLD_FARM.from && Number.isFinite(holdFrom) && from - holdFrom >= HOLD_FARM.days * 864e5;
 
 export const LIVE_FLOOR_UNTIL = Date.UTC(2026, 10, 13, 12);
 
@@ -50,7 +67,7 @@ export function heroSnap(h) {
   return out;
 }
 
-export function legInput(heroes, from, to, { live = false, paid, castle = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, squireKill = false, oilUntil = 0, lots = [], realm = null, horseFarm = null } = {}) {
+export function legInput(heroes, from, to, { live = false, paid, castle = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, squireKill = false, oilUntil = 0, lots = [], realm = null, horseFarm = null, holdFrom = null } = {}) {
   return {
     v: ENGINE_V,
     from,
@@ -72,7 +89,9 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, au
     ...(squire && squireFarm ? { castleFarm: true } : {}),
     ...(squire && squireKill ? { squireKill: true } : {}),
     ...(hunger ? { hungerHunt: true } : {}),
+    ...(hunger && hungerSlowAt(from) ? { hungerSlow: true } : {}),
     ...(mintNoEAt(from) ? { mintNoE: true } : {}),
+    ...(holdFarmAt(from, holdFrom) ? { holdFarm: HOLD_FARM.pct } : {}),
     oilUntil: live && Number.isFinite(oilUntil) ? oilUntil : 0,
     lots: (lots || []).filter((l) => l && l.pool === 'farm').map((l) => ({ pool: 'farm', amount: l.amount, at: l.at })),
     heroes: heroes.map((h) => withHorseFarm(mintConvert(heroSnap(h), from), horseFarm)),
@@ -87,7 +106,7 @@ export function castleIndexOf(castles) {
   return -1;
 }
 
-export function legRules({ castles, squire, boosts, lots, horses } = {}, hunger = false) {
+export function legRules({ castles, squire, boosts, lots, horses, withdrawals, heroes } = {}, hunger = false) {
   return {
     castle: castleIndexOf(castles),
     autoSend: castles?.autoSend !== false,
@@ -99,6 +118,7 @@ export function legRules({ castles, squire, boosts, lots, horses } = {}, hunger 
     oilUntil: Number.isFinite(boosts?.oil) ? boosts.oil : 0,
     lots: lots || [],
     horseFarm: horseFarmMap(horses),
+    holdFrom: holdStartOf(withdrawals, heroes),
   };
 }
 
@@ -149,11 +169,13 @@ export function runLeg(input, heroes = null, tap = null) {
     if (tap) tap(x, trial, h);
   } : null;
   const { keep, hunger, autoSend, lots } = input;
-  const starve = hunger && input.hungerHunt === true;
+  const slow = hunger && input.hungerSlow === true;
+  const starve = hunger && input.hungerHunt === true && !slow;
   const castleRank = input.castleRarity === true ? castleRankOf(input.castleFarm === true ? 'farm' : 'rarity') : null;
   const shieldPay = input.shieldFarm === true ? shieldFarmMult : () => 1;
   const legE = input.realm?.emission ?? 1;
   const mintPay = input.mintNoE === true && legE > 0 ? (h) => (legMintMult(h) < 1 ? 1 / legE : 1) : () => 1;
+  const holdPay = Number.isFinite(input.holdFarm) && input.holdFarm > 0 ? 1 + input.holdFarm / 100 : 1;
   const oilUntil = live ? input.oilUntil || 0 : 0;
   const oil = OIL_PAY / 1000;
   const farmDays = farmDaysOf(input);
@@ -171,8 +193,8 @@ export function runLeg(input, heroes = null, tap = null) {
         return stake;
       };
       return {
-        ...(input.paid === 0 ? { paid: 0 } : {}), share: PACE_DEFAULT, rate: (h) => ruleRateOf(h, stakeNow() * castlePay * (horseMult.get(h.id) || 1)) * shieldPay(h) * mintPay(h) * (at < oilUntil ? oil : 1),
-        rest: (dt) => { restStep(part, dt, { castle, autoSend, keep, hunger, now: at, starve, castleRank }); at += dt * 1000; },
+        ...(input.paid === 0 ? { paid: 0 } : {}), share: PACE_DEFAULT, rate: (h) => ruleRateOf(h, stakeNow() * castlePay * (horseMult.get(h.id) || 1)) * shieldPay(h) * mintPay(h) * holdPay * (at < oilUntil ? oil : 1),
+        rest: (dt) => { restStep(part, dt, { castle, autoSend, keep, hunger, now: at, starve, castleRank, slow }); at += dt * 1000; },
         ...(starve ? { fed: (h, dt) => restFedSec(h, true, at, dt) } : {}),
         squire: input.squire ? () => {
           const off = part.filter((h) => h.status !== 'work');
@@ -279,7 +301,9 @@ function legsWhy(refs) {
     if (leg.farmDays !== undefined && !farmDaysKnown(leg.farmDays)) return 'farmDays';
     if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
     if (leg.hunger === true && leg.hungerHunt !== true && !(leg.from < HUNGER_HUNT_FROM)) return 'hunger';
+    if (leg.hungerSlow !== undefined && (leg.hungerSlow !== true || leg.hunger !== true || !hungerSlowAt(leg.from))) return 'hungerSlow';
     if (leg.mintNoE !== undefined && (leg.mintNoE !== true || !mintNoEAt(leg.from))) return 'mintNoE';
+    if (leg.holdFarm !== undefined && (leg.holdFarm !== HOLD_FARM.pct || !(leg.from >= HOLD_FARM.from))) return 'holdFarm';
   }
   return null;
 }
@@ -295,7 +319,7 @@ export function legHeroesBad(heroes, from) {
     if (h.level > LEVEL_MAX[HEROES[h.key].rarity]) return true;
     if (h.shield !== undefined && h.shield > maxShieldOf(h)) return true;
     if (h.since !== undefined && !Number.isFinite(h.since)) return true;
-    if (h.horseFarm !== undefined && !Object.values(HORSES).some((x) => x.farm === h.horseFarm)) return true;
+    if (h.horseFarm !== undefined && ![...Object.values(HORSES), ...Object.values(FUSED_HORSES)].some((x) => x.farm === h.horseFarm)) return true;
     if (h.fedUntil !== undefined && !(Number.isFinite(h.fedUntil) && Number.isFinite(from) && h.fedUntil <= from + FED_AHEAD_MS())) return true;
   }
   return false;

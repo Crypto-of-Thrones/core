@@ -640,6 +640,9 @@ export const HORSE_POWER = { atk: GEAR_POWER.atk, def: GEAR_POWER.def, spd: 1 };
 export const HORSE_BREED = { gen0Breeds: 5, hours: 24, growHours: 24, bays: 3, freeBays: 1 };
 export const HORSE_BREED_FEE = { common: 500, uncommon: 925, rare: 1650, epic: 2575, legendary: 3225 };
 
+export const HORSE_MYTHIC = { name: t('data.horses.mythic', null, 'Starborn Mythsteed'), atk: 25, def: 25, spd: 40, farm: 10 };
+export const HORSE_FUSION = { count: 4, from: 'legendary', to: 'mythic', fee: 50000 };
+
 export const HOMESTEAD = {
   summon: { cost: 2500, batches: [1, 5, 10], start: 0, cap: 100 },
   crew: { cap: 100 },
@@ -695,13 +698,13 @@ export const HOMESTEAD = {
   },
   grain: ['barley', 'rye', 'oats'],
   recipes: {
-    flour:   { name: t('data.homestead.good.flour', null, 'Flour'),            at: 'mill',    minutes: 5, in: { grain: 3 }, out: 1 },
-    bread:   { name: t('data.homestead.good.bread', null, 'Bread'),            at: 'bakery',  minutes: 10, in: { flour: 2 }, out: 1, energy: 10 },
-    grilled: { name: t('data.homestead.good.grilled', null, 'Grilled Fish'),   at: 'kitchen', minutes: 15, in: { fish: 1 }, out: 1, energy: 12 },
-    pottage: { name: t('data.homestead.good.pottage', null, 'Vegetable Pottage'), at: 'kitchen', minutes: 30, in: { turnip: 1, cabbage: 1, onion: 1 }, out: 2, energy: 16 },
-    stew:    { name: t('data.homestead.good.stew', null, 'Fish Stew'),         at: 'kitchen', minutes: 40, in: { fish: 2, onion: 1, bread: 1 }, out: 2, energy: 24 },
-    catfeast:  { name: t('data.homestead.good.catfeast', null, 'Catfish Feast'),     at: 'kitchen', minutes: 60, in: { catfish: 1 }, out: 8, energy: 20 },
-    sturfeast: { name: t('data.homestead.good.sturfeast', null, 'Sturgeon Banquet'), at: 'kitchen', minutes: 90, in: { sturgeon: 1 }, out: 20, energy: 30 },
+    flour:   { name: t('data.homestead.good.flour', null, 'Flour'),            at: 'mill',    minutes: 2.5, in: { grain: 3 }, out: 1 },
+    bread:   { name: t('data.homestead.good.bread', null, 'Bread'),            at: 'bakery',  minutes: 5, in: { flour: 2 }, out: 1, energy: 10 },
+    grilled: { name: t('data.homestead.good.grilled', null, 'Grilled Fish'),   at: 'kitchen', minutes: 7.5, in: { fish: 1 }, out: 1, energy: 12 },
+    pottage: { name: t('data.homestead.good.pottage', null, 'Vegetable Pottage'), at: 'kitchen', minutes: 15, in: { turnip: 1, cabbage: 1, onion: 1 }, out: 2, energy: 16 },
+    stew:    { name: t('data.homestead.good.stew', null, 'Fish Stew'),         at: 'kitchen', minutes: 20, in: { fish: 2, onion: 1, bread: 1 }, out: 2, energy: 24 },
+    catfeast:  { name: t('data.homestead.good.catfeast', null, 'Catfish Feast'),     at: 'kitchen', minutes: 30, in: { catfish: 1 }, out: 8, energy: 20 },
+    sturfeast: { name: t('data.homestead.good.sturfeast', null, 'Sturgeon Banquet'), at: 'kitchen', minutes: 45, in: { sturgeon: 1 }, out: 20, energy: 30 },
   },
   batches: [1, 5, 10],
   batchesFree: 10,

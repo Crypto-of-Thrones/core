@@ -6,6 +6,14 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-09
+
+### Changed
+
+- **Verifier**: changed `web/js/claimref.js`, `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/replay-hunt-test.mjs`, `tools/replay-hunt.mjs`, `tools/verify/verify.mjs`.
+- **Rules**: changed `web/js/data.js`, `web/js/duel.js`, `web/js/duelsim.js`, `web/js/gear.js`, `web/js/homestead.js`, `web/js/horses.js`, `web/js/huntengine.js`, `web/js/huntsim.js`, `web/js/joust.js`, `web/js/promos.js`, `web/js/pvprules.js`, `web/js/raidrules.js`.
+
 ## [0.1.12] - 2026-12-09
 
 ### Changed

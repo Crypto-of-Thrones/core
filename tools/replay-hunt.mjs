@@ -92,7 +92,8 @@ export async function main(argv, deps = {}) {
   const out = await replayInput(JSON.parse(fs.readFileSync(file, 'utf8')), { mainnet: MAINNET || argv.includes('--mainnet') });
   if (argv.includes('--json')) log(JSON.stringify(out, null, 2));
   else {
-    log(`hour ${new Date(out.from).toISOString()} to ${new Date(out.to).toISOString()}, ${out.legs || 0} leg(s)`);
+    const iso = (t) => (Number.isFinite(t) && Number.isFinite(new Date(t).getTime()) ? new Date(t).toISOString() : 'unknown');
+    log(`hour ${iso(out.from)} to ${iso(out.to)}, ${out.legs || 0} leg(s)`);
     log(`checks: ${Object.entries(out.checks).map(([k, v]) => `${k} ${v}`).join(', ')}`);
     if (out.replay) log(`replay: gross ${out.replay.gross} (recorded ${out.gross}), kills ${Math.round(out.replay.kills)}, field ${Math.round(out.replay.fieldSec)} s`);
     log(`payout: earned ${out.earned} milli, war ${out.war}, chest ${out.chest}, spread ${out.mult}`);

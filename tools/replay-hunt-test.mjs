@@ -9,7 +9,8 @@ import { spreadOf, LIVE_FLOOR, HUNT_MULT } from '../web/js/huntsim.js';
 import { auditEntryHash, GENESIS } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
 import { REALM_LIVE } from '../web/js/realmlive.js';
-import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM } from '../web/js/huntengine.js';
+import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM, MINT_NO_E_UNTIL, HOLD_FARM, holdStartOf, holdFarmAt } from '../web/js/huntengine.js';
+import { HUNGER_SLOW_FROM } from '../web/js/homestead.js';
 import { replayInput } from './replay-hunt.mjs';
 
 const { HOMESTEAD } = await import('../web/js/data.js');
@@ -127,10 +128,63 @@ await test('CRY-1099 mintNoE: from MINT_NO_E_FROM a Mint 2,000 tier mercenary fa
   const hourOf = (l) => ({ from: l.from, to: l.to, engine: { v: ENGINE_V, legs: [l] } });
   assert.equal(checkHour(hourOf({ ...rec, from: T1 - HOUR, to: T1 }), PVP.share).why, 'mintNoE', 'refused on an older leg');
   assert.notEqual(checkHour(hourOf(rec), PVP.share).why, 'mintNoE');
+  const U = MINT_NO_E_UNTIL;
+  assert.ok(U < MINT_TIER.convertAt);
+  assert.equal(legInput(roster(), U - HOUR, U, opts).mintNoE, true, 'still recorded just before the early end');
+  assert.equal(legInput(roster(), U, U + HOUR, opts).mintNoE, undefined, 'never from the early end on');
+  assert.equal(checkHour(hourOf({ ...rec, from: U, to: U + HOUR }), PVP.share).why, 'mintNoE', 'refused from the early end on');
   const C = MINT_TIER.convertAt;
-  assert.equal(legInput(roster(), C - HOUR, C, opts).mintNoE, true, 'still recorded just before the conversion');
+  assert.equal(legInput(roster(), C - HOUR, C, opts).mintNoE, undefined, 'CRY-912: no longer recorded just before the conversion');
   assert.equal(legInput(roster(), C, C + HOUR, opts).mintNoE, undefined, 'never from the conversion on');
   assert.equal(checkHour(hourOf({ ...rec, from: C, to: C + HOUR }), PVP.share).why, 'mintNoE', 'refused from the conversion on');
+});
+
+await test('CRY-912 item 7 holdFarm: 7 days without a withdrawal farms 10% more, from HOLD_FARM.from only', () => {
+  const T1 = MINT_NO_E_UNTIL + 2 * 864e5;
+  const D = HOLD_FARM.days * 864e5;
+  assert.deepEqual([HOLD_FARM.pct, HOLD_FARM.days], [10, 7], 'partner, 2026-12-09: 7 days + 10%');
+  const opts = (holdFrom) => ({ live: false, ...RULES, oilUntil: 0, lots: [], realm: { emission: 0.5, index: 1 }, holdFrom });
+  const fed = (x) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: T1 + 2 * HOUR })) });
+  const rec = fed(legInput(roster(), T1, T1 + HOUR, opts(T1 - D)));
+  assert.equal(rec.holdFarm, 10, 'recorded at exactly 7 days');
+  assert.equal(legInput(roster(), T1, T1 + HOUR, opts(T1 - D + 1)).holdFarm, undefined, 'not 1 ms short of 7 days');
+  assert.equal(legInput(roster(), HOLD_FARM.from - HOUR, HOLD_FARM.from, opts(0)).holdFarm, undefined, 'never before HOLD_FARM.from');
+  const old = (r) => { const x = { ...r }; delete x.holdFarm; return x; };
+  const gross = (r) => replayHour({ v: ENGINE_V, legs: [r] }).gross;
+  const ratio = gross(rec) / gross(old(rec));
+  assert.ok(gross(old(rec)) > 0 && Math.abs(ratio - 1.1) < 0.005, `pays 10% more (ratio ${ratio})`);
+  const hourOf = (l) => ({ from: l.from, to: l.to, engine: { v: ENGINE_V, legs: [l] } });
+  assert.notEqual(checkHour(hourOf(rec), PVP.share).why, 'holdFarm');
+  assert.equal(checkHour(hourOf({ ...rec, holdFarm: 50 }), PVP.share).why, 'holdFarm', 'any other % refused');
+  const early = HOLD_FARM.from - HOUR;
+  assert.equal(checkHour(hourOf({ ...rec, from: early, to: early + HOUR }), PVP.share).why, 'holdFarm', 'refused before the start');
+  const W = [{ t: T1 - 2 * 864e5, status: 'refunded' }, { t: T1 - 3 * 864e5, status: 'rejected' }, { t: T1 - 9 * 864e5, status: 'paid' }];
+  assert.equal(holdStartOf(W, []), T1 - 9 * 864e5);
+  assert.equal(holdStartOf([{ t: T1 - 864e5, status: 'pending' }, ...W], []), T1 - 864e5, 'a pending request counts');
+  assert.equal(holdStartOf([], [{ since: T1 - 20 * 864e5 }, { since: T1 }]), T1 - 20 * 864e5, 'never withdrew: the earliest hero');
+  assert.equal(holdStartOf(undefined, [{}]), HOLD_FARM.from, 'no dated row: counts from the bonus start');
+  assert.equal(holdFarmAt(HOLD_FARM.from + D, holdStartOf(undefined, [])), true);
+  assert.equal(holdFarmAt(HOLD_FARM.from + D - 1, holdStartOf(undefined, [])), false);
+});
+
+await test('CRY-1203 hungerSlow: from HUNGER_SLOW_FROM a hungry mercenary hunts and rests slower, older legs keep the old rule', () => {
+  const T1 = HUNGER_SLOW_FROM;
+  const opts = { live: false, ...RULES, hunger: true, oilUntil: 0, lots: [] };
+  const rec = legInput(roster(), T1, T1 + HOUR, opts);
+  assert.equal(rec.hungerSlow, true, 'recorded from the cut with the food rule on');
+  assert.equal(rec.hungerHunt, true, 'hungerHunt is still recorded');
+  assert.equal(legInput(roster(), T1 - HOUR, T1, opts).hungerSlow, undefined, 'never before it');
+  assert.equal(legInput(roster(), T1, T1 + HOUR, { ...opts, hunger: false }).hungerSlow, undefined, 'never without the food rule');
+  const old = { ...rec };
+  delete old.hungerSlow;
+  const gross = (r) => replayHour({ v: ENGINE_V, legs: [r] }).gross;
+  assert.ok(gross(rec) > 0, 'hungry mercenaries hunt under hungerSlow');
+  assert.equal(gross(old), 0, 'without it a hungry mercenary does not hunt (CRY-766)');
+  assert.deepEqual(replayHour({ v: ENGINE_V, legs: [JSON.parse(JSON.stringify(rec))] }), replayHour({ v: ENGINE_V, legs: [rec] }), 'deterministic replay');
+  const hourOf = (l) => ({ from: l.from, to: l.to, engine: { v: ENGINE_V, legs: [l] } });
+  assert.equal(checkHour(hourOf({ ...rec, from: T1 - HOUR, to: T1 }), PVP.share).why, 'hungerSlow', 'refused on an older leg');
+  assert.equal(checkHour(hourOf({ ...rec, hunger: false }), PVP.share).why, 'hungerSlow', 'refused without the food rule');
+  assert.notEqual(checkHour(hourOf(rec), PVP.share).why, 'hungerSlow');
 });
 
 await test('CRY-1041 castleFarm: recorded only with a Squire on the farm per day focus, replays the same way twice', () => {
@@ -547,6 +601,14 @@ await test('C5: an hour whose checks read the drand randomness lists the beacon 
   r = await replayInput(await revealEntry(base));
   assert.deepEqual([r.checks.beacon, r.ok], [undefined, true]);
   assert.equal((await cli(await revealEntry(base))).code, 0);
+});
+
+await test('ultrareview part 3 (fail-before): an hour with no from or to prints its FAILED lines instead of throwing RangeError', async () => {
+  const h = hours();
+  const { from: _f, to: _t, ...cut } = refsOf(h.one, replayHour(h.one), 5);
+  const r = await cli(cut);
+  assert.notEqual(r.code, 0);
+  assert.match(r.text, /^hour unknown to unknown/m);
 });
 
 console.log(`${n} replay-hunt tests passed`);

@@ -1,4 +1,4 @@
-import { HEROES, JOUST, RARITIES, HORSES, OPEN_HERO_KEYS } from './data.js';
+import { HEROES, JOUST, RARITIES, HORSES, HORSE_MYTHIC, OPEN_HERO_KEYS } from './data.js';
 import { combatStats, mixSeed, seeded, maxEnergyOf } from './hunt.js';
 import { pvpFighter, pvpArmor, gearDef, ALL_SLOTS } from './gear.js';
 import { SERVER_MODE } from './buildprofile.js';
@@ -184,7 +184,7 @@ export function rivalGear(seed, squad, mine) {
   });
 }
 
-const horseIn = (b) => (b?.spd ? Object.values(HORSES).find((d) => d.spd === b.spd) || null : null);
+const horseIn = (b) => (b?.spd ? [...Object.values(HORSES), HORSE_MYTHIC].find((d) => d.spd === b.spd) || null : null);
 
 export function rivalHorses(seed, size, rides) {
   const out = Array.from({ length: size }, () => null);

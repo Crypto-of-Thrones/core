@@ -1,4 +1,4 @@
-import { HEROES, RARITIES, SUMMON_COST, summonCost } from './data.js';
+import { HEROES, RARITIES, SUMMON_COST, mintCost } from './data.js';
 import { cotPrice, livePrices, livePayouts, liveSpend } from './realmlive.js';
 import { floorChance } from './summon.js';
 import { seeded, VIGIL_WINDOW_IDS } from './raidrules.js';
@@ -23,58 +23,70 @@ export const COFFERS = {
   legendary: { name: 'Sunforged Coffer', art: 'offers/coffer_legendary.png' },
 };
 
-export const SOL_RATE = 4_000_000;
+export const OFFER_REF = Object.freeze({ usdPerCot: 0.00387, usdPerSol: 62.5 });
+
+export const SOL_RATE = Math.round(OFFER_REF.usdPerSol / OFFER_REF.usdPerCot);
 
 const inSol = (sol) => ({ sol, price: Math.round(sol * SOL_RATE) });
 
+export const refCot = (usd) => Math.ceil(usd / OFFER_REF.usdPerCot);
+
+const inUsd = (usd) => ({ usd, price: refCot(usd) });
+
+export const OFFER_LOCK_DAYS = 30;
+
+export const MAX_LIVE_OFFERS = 2;
+
+export const OFFER_USD_FROM = Date.UTC(2026, 11, 10, 12, 0);
+
 export const PROMOS = [
   {
-    id: 'welcome_satchel', tag: t('promos.offers.welcomeSatchel.tag', null, 'First purchase'), name: 'Recruit Satchel', art: 'offers/satchel.png', days: 14, limit: 1, first: true, schedule: null,
-    blurb: t('promos.offers.welcomeSatchel.blurb', null, 'For lords who never bought an offer. One per account.'),
-    steps: [{ name: 'Recruit Satchel', price: 99000, items: { coffers: { uncommon: 1 }, summons: 3 } }],
+    id: 'welcome_satchel', tag: t('promos.offers.welcomeSatchel.tag', null, 'First purchase'), name: 'Recruit Satchel', art: 'offers/satchel.png', days: 14, limit: 1, newDays: 7, perWallet: true, schedule: null,
+    blurb: t('promos.offers.welcomeSatchel.blurb', null, 'For new lords, in their first 7 days. One per account and per wallet.'),
+    steps: [{ name: 'Recruit Satchel', ...inUsd(10), items: { coffers: { uncommon: 1 }, summons: 3 } }],
   },
   {
     id: 'raven_flock', tag: t('promos.offers.ravenFlock.tag', null, 'Discounted summons'), name: 'Raven Flock', art: 'offers/ravens.png', days: 3, limit: 3, schedule: null,
     blurb: t('promos.offers.ravenFlock.blurb', null, 'Ten summons sent at once, for less than ten. Up to 3 per account.'),
-    steps: [{ name: 'Raven Flock', price: 185000, items: { summons: 10 } }],
+    steps: [{ name: 'Raven Flock', ...inUsd(31), items: { summons: 10 } }],
   },
   {
     id: 'verdant_coffer', tag: t('promos.offers.verdantCoffer.tag', null, 'Guaranteed box'), name: 'Verdant Coffer', art: COFFERS.uncommon.art, days: 7, limit: 10, schedule: null,
     blurb: t('promos.offers.verdantCoffer.blurb', null, 'Never a Common. Up to 10 per account.'),
-    steps: [{ name: 'Verdant Coffer', price: 129000, items: { coffers: { uncommon: 1 } } }],
+    steps: [{ name: 'Verdant Coffer', ...inUsd(19.2), items: { coffers: { uncommon: 1 } } }],
   },
   {
-    id: 'azure_coffer', tag: t('promos.offers.azureCoffer.tag', null, 'Limited stock'), name: 'Azure Coffer', art: COFFERS.rare.art, days: 3, limit: 5, stock: 300, schedule: null,
+    id: 'azure_coffer', tag: t('promos.offers.azureCoffer.tag', null, 'Limited stock'), name: 'Azure Coffer', art: COFFERS.rare.art, days: 7, limit: 5, stock: 300, schedule: null,
     blurb: t('promos.offers.azureCoffer.blurb', null, 'Rare or better, while the realm stock lasts. Up to 5 per account.'),
-    steps: [{ name: 'Azure Coffer', price: 279000, items: { coffers: { rare: 1 } } }],
+    steps: [{ name: 'Azure Coffer', ...inUsd(42.8), items: { coffers: { rare: 1 } } }],
   },
   {
-    id: 'four_banners', tag: t('promos.offers.fourBanners.tag', null, 'Bundle'), name: 'Four Banners', art: 'offers/banners.png', days: 5, limit: 1, schedule: null,
+    id: 'four_banners', tag: t('promos.offers.fourBanners.tag', null, 'Bundle'), name: 'Four Banners', art: 'offers/banners.png', days: 5, limit: 1, perWallet: true, schedule: null,
     blurb: t('promos.offers.fourBanners.blurb', null, 'One coffer of every color and five summons. One per account.'),
-    steps: [{ name: 'Four Banners', price: 4190000, items: { coffers: { legendary: 1, epic: 1, rare: 1, uncommon: 1 }, summons: 5 } }],
+    steps: [{ name: 'Four Banners', ...inUsd(784.5), items: { coffers: { legendary: 1, epic: 1, rare: 1, uncommon: 1 }, summons: 5 } }],
   },
   {
-    id: 'oath_ladder', tag: t('promos.offers.oathLadder.tag', null, 'Step-up'), name: 'The Oath Ladder', art: 'offers/stair.png', days: 7, limit: 5, schedule: null,
+    id: 'oath_ladder', tag: t('promos.offers.oathLadder.tag', null, 'Step-up'), name: 'The Oath Ladder', art: 'offers/stair.png', days: 7, limit: 5, perWallet: true, schedule: null,
     blurb: t('promos.offers.oathLadder.blurb', null, 'Five oaths, once per account. Each one you buy opens the next.'),
     steps: [
-      { name: 'Oath of the Squire', price: 117000, items: { coffers: { uncommon: 1 } } },
-      { name: 'Oath of the Blade', price: 337000, items: { coffers: { rare: 1 }, summons: 3 } },
-      { name: 'Oath of the Banner', price: 726000, items: { coffers: { rare: 2, uncommon: 1 }, summons: 5 } },
-      { name: 'Oath of the Keep', price: 1547000, items: { coffers: { epic: 1, rare: 2 } } },
-      { name: 'Oath of the Crown', price: 3820000, items: { coffers: { legendary: 1, epic: 1 }, summons: 10 } },
+      { name: 'Oath of the Squire', ...inUsd(14.7), items: { coffers: { uncommon: 1 } } },
+      { name: 'Oath of the Blade', ...inUsd(44.7), items: { coffers: { rare: 1 }, summons: 3 } },
+      { name: 'Oath of the Banner', ...inUsd(101.5), items: { coffers: { rare: 2, uncommon: 1 }, summons: 5 } },
+      { name: 'Oath of the Keep', ...inUsd(232.4), items: { coffers: { epic: 1, rare: 2 } } },
+      { name: 'Oath of the Crown', ...inUsd(640.6), items: { coffers: { legendary: 1, epic: 1 }, summons: 10 } },
     ],
   },
   {
     id: 'season_steps', tag: t('promos.offers.seasonSteps.tag', null, 'End of season'), name: 'The Last March', art: COFFERS.legendary.art, days: 5, limit: 7, season: true, schedule: null,
     blurb: t('promos.offers.seasonSteps.blurb', null, 'Seven rewards before the season closes. Buy them in order, each one only once.'),
     steps: [
-      { name: 'Lone Rider', price: 23750, items: { summons: 1 } },
-      { name: 'Twin Riders', price: 45000, items: { summons: 2 } },
-      { name: 'War Party', price: 63750, items: { summons: 3 } },
-      { name: 'Vanguard', price: 80000, items: { summons: 4 } },
-      { name: 'Warband', price: 93750, items: { summons: 5 } },
-      { name: 'Amethyst Pact', ...inSol(0.275), items: { coffers: { epic: 1 } } },
-      { name: 'Sunforged Pact', ...inSol(0.74), items: { coffers: { legendary: 1 } } },
+      { name: 'Lone Rider', ...inUsd(3.68), items: { summons: 1 } },
+      { name: 'Twin Riders', ...inUsd(6.97), items: { summons: 2 } },
+      { name: 'War Party', ...inUsd(10.22), items: { summons: 3 } },
+      { name: 'Vanguard', ...inUsd(13.16), items: { summons: 4 } },
+      { name: 'Warband', ...inUsd(15.87), items: { summons: 5 } },
+      { name: 'Amethyst Pact', ...inSol(2.73), items: { coffers: { epic: 1 } } },
+      { name: 'Sunforged Pact', ...inSol(7.88), items: { coffers: { legendary: 1 } } },
     ],
   },
 ];
@@ -93,7 +105,7 @@ export const SUMMON_RANKING = {
   realmSpend: [5e6, 12e6],
 };
 
-for (const p of PROMOS) for (const s of p.steps || []) if (!s.sol) livePrices(s, ['price']);
+for (const p of PROMOS) for (const s of p.steps || []) if (!s.sol && !s.usd) livePrices(s, ['price']);
 livePayouts(SUMMON_RANKING, ['potFloor']);
 liveSpend(SUMMON_RANKING, ['realmSpend']);
 
@@ -118,14 +130,18 @@ export const promoById = (id) => PROMOS.find((p) => p.id === id) || null;
 
 export const cofferValue = (floor) => cotPrice(Math.round(SUMMON_COST / floorChance(floor) / 1000) * 1000);
 
+export const mintCofferValue = (floor) => Math.round(mintCost() / floorChance(floor) / 10) * 10;
+
 export function offerValue(items) {
-  const coffers = Object.entries(items.coffers || {}).reduce((t, [floor, n]) => t + cofferValue(floor) * n, 0);
-  return coffers + (items.summons || 0) * summonCost();
+  const coffers = Object.entries(items.coffers || {}).reduce((t, [floor, n]) => t + mintCofferValue(floor) * n, 0);
+  return coffers + (items.summons || 0) * mintCost();
 }
 
 export const listSol = (items) => Number((offerValue(items) / SOL_RATE).toFixed(3));
 
-export const discountOf = (step) => Math.round((1 - step.price / offerValue(step.items)) * 100);
+export const discountAt = (step, cot) => Math.round((1 - cot / offerValue(step.items)) * 100);
+
+export const discountOf = (step) => discountAt(step, step.price);
 
 export function offerRolls(items) {
   const order = Object.keys(RARITIES).reverse();
@@ -215,7 +231,7 @@ export function promoWindows(saved, dev = DEV_TOOLS, server = null) {
   return all;
 }
 
-export function offerWindows(rows, now) {
+export function offerWindows(rows, now, max = MAX_LIVE_OFFERS) {
   const all = Object.entries(promoWindows({}, false)).filter(([id]) => promoById(id)).map(([id, w]) => ({ id, ...w }));
   for (const r of rows || []) if (promoById(r.id) && goodWindow(r)) all.push({ id: r.id, start: r.start, end: r.end });
   const out = {};
@@ -223,6 +239,8 @@ export function offerWindows(rows, now) {
     if (w.end <= now || windowState(out[w.id], now) === 'live') continue;
     if (!out[w.id] || w.start <= now) out[w.id] = { start: w.start, end: w.end };
   }
+  const live = Object.entries(out).filter(([, w]) => w.start <= now).sort(([a, x], [b, y]) => x.start - y.start || (a < b ? -1 : 1));
+  for (const [id] of live.slice(max)) delete out[id];
   return out;
 }
 

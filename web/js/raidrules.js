@@ -84,7 +84,23 @@ export const vigilSignupMs = (w) => (w && w.start >= VIGIL_SIGNUP2_FROM ? VIGIL_
 export const VIGIL_WEEKDAYS_FROM = Date.UTC(2026, 11, 7, 20);
 export const VIGIL_FIGHT_DAYS = [1, 3, 5];
 const onWeekdays = (w) => !!w && w.start >= VIGIL_WEEKDAYS_FROM;
-const fightDay = (w, at) => !onWeekdays(w) || VIGIL_FIGHT_DAYS.includes(new Date(at).getUTCDay());
+const fightDay = (w, at) => !onWeekdays(w) || !!w.auto || VIGIL_FIGHT_DAYS.includes(new Date(at).getUTCDay());
+
+export const VIGIL_AUTO_DAYS = [2, 4, 6];
+export const VIGIL_AUTO_SIGNUP_MS = 3600e3;
+const VIGIL_AUTO_ANCHOR = Date.UTC(2026, 11, 12);
+const VIGIL_AUTO_FIRST_BOSS = 2;
+
+export function vigilAutoRows(from, to) {
+  const rows = [];
+  let k = 0;
+  for (let at = VIGIL_AUTO_ANCHOR; at <= to; at += DAY) {
+    if (!VIGIL_AUTO_DAYS.includes(new Date(at).getUTCDay())) continue;
+    if (at >= from) rows.push({ start: at, end: at, boss: BOSSES[(k + VIGIL_AUTO_FIRST_BOSS) % BOSSES.length].key, auto: true });
+    k++;
+  }
+  return rows;
+}
 
 const MINUTE = 60e3;
 const WINDOW_ID_RE = /^(\d{4}-\d{2}-\d{2})#1@([01]\d|2[0-3])([0-5]\d)$/;
@@ -169,7 +185,7 @@ export function vigilOpenFight(rows, now, done = []) {
   const open = (rows || []).filter((w) => w && !onWeekdays(w) && w.start <= now && now < w.end);
   const weekly = (rows || []).filter(onWeekdays).map((w) => {
     const f = windowFightAfter(w, now, fought);
-    return f && (w.start <= now || now >= f.at - VIGIL_SIGNUP2_MS) ? f : null;
+    return f && (w.start <= now || now >= f.at - (w.auto ? VIGIL_AUTO_SIGNUP_MS : VIGIL_SIGNUP2_MS)) ? f : null;
   });
   return [earliestOf(open, now, fought), ...weekly].filter(Boolean).sort((a, b) => a.at - b.at)[0] || null;
 }

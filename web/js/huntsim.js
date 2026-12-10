@@ -4,7 +4,7 @@ import { squireStep, castleByRank } from './squire.js';
 import { maxEnergyOf } from './hunt.js';
 import { stakeFarmPct, teamFactor } from './stakerules.js';
 import { isTrial, paidFirst, trialFarmMult } from './trial.js';
-import { restFedSec } from './homestead.js';
+import { restFedSec, restGainSec } from './homestead.js';
 
 export const HUNT_STEP_S = 10;
 export const AWAY_MAX_S = 7 * 86400;
@@ -127,7 +127,7 @@ export function hitShieldOf(h, points) {
   return true;
 }
 
-export function restStep(heroes, dt, { castle = null, autoSend = true, keep = false, hunger = false, now = 0, starve = hunger, castleRank = null } = {}) {
+export function restStep(heroes, dt, { castle = null, autoSend = true, keep = false, hunger = false, now = 0, starve = hunger, castleRank = null, slow = false } = {}) {
   const slots = castle ? castle.slots : 0;
   let inside = 0;
   for (const x of heroes) {
@@ -146,7 +146,7 @@ export function restStep(heroes, dt, { castle = null, autoSend = true, keep = fa
   for (const x of heroes) {
     if (x.status !== 'rest') continue;
     const max = maxEnergyOf(x);
-    const fed = restFedSec(x, hunger, now, dt);
+    const fed = restGainSec(x, hunger, now, dt, slow);
     if (fed > 0) x.energy = Math.min(max, x.energy + (fed / 60) * restRateOf(x, castle, keep));
     if (x.energy >= max && !x.hold) {
       x.status = 'idle';

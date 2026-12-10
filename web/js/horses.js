@@ -1,15 +1,24 @@
-import { HORSES, HORSE_POWER } from './data.js';
+import { HORSES, HORSE_POWER, HORSE_MYTHIC } from './data.js';
 import { t } from './i18nsafe.js';
 
 export const HORSE_RARITIES = Object.keys(HORSES);
 
 export const HORSE_SHOP_OPEN = false;
 
-export const horseDef = (x) => HORSES[typeof x === 'string' ? x : x?.rarity] || null;
+export const FUSED_HORSES = Object.freeze({ mythic: HORSE_MYTHIC });
 
-export const horseArt = (rarity) => `horses/horse_${rarity}.png`;
+export const horseDef = (x) => {
+  const k = typeof x === 'string' ? x : x?.rarity;
+  return (Object.hasOwn(HORSES, k) ? HORSES[k] : Object.hasOwn(FUSED_HORSES, k) ? FUSED_HORSES[k] : null);
+};
 
-export const horseIcon = (rarity) => `horses/horse_${rarity}_icon.png`;
+export const horseRank = (r) => (Object.hasOwn(FUSED_HORSES, r) ? HORSE_RARITIES.length : HORSE_RARITIES.indexOf(r));
+
+const artKey = (rarity) => rarity;
+
+export const horseArt = (rarity) => `horses/horse_${artKey(rarity)}.png`;
+
+export const horseIcon = (rarity) => `horses/horse_${artKey(rarity)}_icon.png`;
 
 export function horseStatText(x) {
   const d = horseDef(x);
