@@ -143,7 +143,13 @@ export function normalizeVouchers(v) {
   return out;
 }
 
-export const rewardOf = (n, track) => PASS.rewards[n - 1]?.[track] || null;
+export function rewardTable(season = 1) {
+  let table = PASS.rewards;
+  for (const [from, rows] of Object.entries(PASS.seasons || {})) if (season >= Number(from)) table = rows;
+  return table;
+}
+
+export const rewardOf = (n, track, season = 1) => rewardTable(season)[n - 1]?.[track] || null;
 
 export const EARLY_KINDS = Object.freeze(new Set(['boat']));
 
@@ -151,7 +157,7 @@ export const earlyReward = (items) => (items || []).some((it) => EARLY_KINDS.has
 
 export function rewardState(rec, n, track) {
   if (!Number.isSafeInteger(n) || !TRACKS.includes(track)) return 'none';
-  const items = rewardOf(n, track);
+  const items = rewardOf(n, track, rec.season);
   if (!items) return 'none';
   if (rec.claimed[track].includes(n)) return 'claimed';
   const reached = track === 'paid' ? rec.owned && (n <= rec.level || earlyReward(items)) : n <= rec.days;
@@ -159,10 +165,10 @@ export function rewardState(rec, n, track) {
   return rewardLaunched(items, rec) ? 'ready' : 'soon';
 }
 
-export const readyRewards = (rec) => PASS.rewards.flatMap((_, i) => TRACKS.filter((t) => rewardState(rec, i + 1, t) === 'ready').map((track) => ({ n: i + 1, track })));
+export const readyRewards = (rec) => rewardTable(rec.season).flatMap((_, i) => TRACKS.filter((t) => rewardState(rec, i + 1, t) === 'ready').map((track) => ({ n: i + 1, track })));
 
 export function takeReward(rec, n, track) {
   if (rewardState(rec, n, track) !== 'ready') return null;
   rec.claimed[track].push(n);
-  return rewardOf(n, track);
+  return rewardOf(n, track, rec.season);
 }

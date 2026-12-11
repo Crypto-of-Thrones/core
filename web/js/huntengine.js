@@ -3,7 +3,7 @@ import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
 import { REALM_LIVE } from './realmlive.js';
-import { restFedSec, starvingAt, hungerBarMs, hungerSlowAt } from './homestead.js';
+import { restFedSec, starvingAt, hungerBarMs, hungerSlowAt, squireFeedAt, nextFoodReset, hungerMsLeft } from './homestead.js';
 import { horseFarmMap, FUSED_HORSES } from './horses.js';
 import { huntSpan, ruleRateOf, restStep, squirePass, squireModeOf, castleRankOf, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
 
@@ -67,7 +67,7 @@ export function heroSnap(h) {
   return out;
 }
 
-export function legInput(heroes, from, to, { live = false, paid, castle = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, squireKill = false, oilUntil = 0, lots = [], realm = null, horseFarm = null, holdFrom = null } = {}) {
+export function legInput(heroes, from, to, { live = false, paid, castle = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, squireKill = false, oilUntil = 0, lots = [], realm = null, horseFarm = null, holdFrom = null, pantry = 0 } = {}) {
   return {
     v: ENGINE_V,
     from,
@@ -90,6 +90,7 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, au
     ...(squire && squireKill ? { squireKill: true } : {}),
     ...(hunger ? { hungerHunt: true } : {}),
     ...(hunger && hungerSlowAt(from) ? { hungerSlow: true } : {}),
+    ...(!live && squire && hunger && hungerSlowAt(from) && squireFeedAt(from) && Number.isSafeInteger(pantry) && pantry > 0 ? { squireFeed: pantry } : {}),
     ...(mintNoEAt(from) ? { mintNoE: true } : {}),
     ...(holdFarmAt(from, holdFrom) ? { holdFarm: HOLD_FARM.pct } : {}),
     oilUntil: live && Number.isFinite(oilUntil) ? oilUntil : 0,
@@ -150,6 +151,20 @@ export function farmDaysOf(input) {
   return days;
 }
 
+function feedStep(part, at, pantry, meals) {
+  const hungry = part
+    .map((h, i) => ({ h, i }))
+    .filter(({ h }) => (h.status === 'rest' || h.status === 'idle') && !h.trial && !(hungerMsLeft(h, at) > 0))
+    .sort((a, b) => (a.h.energy / maxEnergyOf(a.h)) - (b.h.energy / maxEnergyOf(b.h)) || a.i - b.i);
+  for (const { h } of hungry) {
+    if (pantry <= 0) break;
+    h.fedUntil = nextFoodReset(at);
+    meals.push([h.id, at]);
+    pantry--;
+  }
+  return pantry;
+}
+
 export function runLeg(input, heroes = null, tap = null) {
   if (!input || input.v !== ENGINE_V) throw new Error(`hunt engine: unknown input version ${input?.v}`);
   const list = heroes || input.heroes.map((h) => ({ ...h }));
@@ -171,6 +186,8 @@ export function runLeg(input, heroes = null, tap = null) {
   const { keep, hunger, autoSend, lots } = input;
   const slow = hunger && input.hungerSlow === true;
   const starve = hunger && input.hungerHunt === true && !slow;
+  let pantry = slow && input.squire && Number.isSafeInteger(input.squireFeed) && input.squireFeed > 0 ? input.squireFeed : 0;
+  const meals = [];
   const castleRank = input.castleRarity === true ? castleRankOf(input.castleFarm === true ? 'farm' : 'rarity') : null;
   const shieldPay = input.shieldFarm === true ? shieldFarmMult : () => 1;
   const legE = input.realm?.emission ?? 1;
@@ -194,7 +211,11 @@ export function runLeg(input, heroes = null, tap = null) {
       };
       return {
         ...(input.paid === 0 ? { paid: 0 } : {}), share: PACE_DEFAULT, rate: (h) => ruleRateOf(h, stakeNow() * castlePay * (horseMult.get(h.id) || 1)) * shieldPay(h) * mintPay(h) * holdPay * (at < oilUntil ? oil : 1),
-        rest: (dt) => { restStep(part, dt, { castle, autoSend, keep, hunger, now: at, starve, castleRank, slow }); at += dt * 1000; },
+        rest: (dt) => {
+          if (pantry > 0) pantry = feedStep(part, at, pantry, meals);
+          restStep(part, dt, { castle, autoSend, keep, hunger, now: at, starve, castleRank, slow });
+          at += dt * 1000;
+        },
         ...(starve ? { fed: (h, dt) => restFedSec(h, true, at, dt) } : {}),
         squire: input.squire ? () => {
           const off = part.filter((h) => h.status !== 'work');
@@ -205,6 +226,7 @@ export function runLeg(input, heroes = null, tap = null) {
       };
     });
     const out = live ? { ...run, q } : run;
+    if (meals.length) out.meals = meals;
     return sent ? { ...out, sent } : out;
   } finally {
     REALM_LIVE.emission = saved.emission;
@@ -302,6 +324,7 @@ function legsWhy(refs) {
     if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
     if (leg.hunger === true && leg.hungerHunt !== true && !(leg.from < HUNGER_HUNT_FROM)) return 'hunger';
     if (leg.hungerSlow !== undefined && (leg.hungerSlow !== true || leg.hunger !== true || !hungerSlowAt(leg.from))) return 'hungerSlow';
+    if (leg.squireFeed !== undefined && (!Number.isSafeInteger(leg.squireFeed) || leg.squireFeed <= 0 || leg.live !== false || leg.squire !== true || leg.hungerSlow !== true || !squireFeedAt(leg.from))) return 'squireFeed';
     if (leg.mintNoE !== undefined && (leg.mintNoE !== true || !mintNoEAt(leg.from))) return 'mintNoE';
     if (leg.holdFarm !== undefined && (leg.holdFarm !== HOLD_FARM.pct || !(leg.from >= HOLD_FARM.from))) return 'holdFarm';
   }

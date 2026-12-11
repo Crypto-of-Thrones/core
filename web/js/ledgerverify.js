@@ -21,7 +21,7 @@ import { GEAR_FUSION, rollFuse, fuseGroups, GEAR_UPGRADE, upgradeRefsOk, upgrade
 import { pieceSlots, slotMentionBefore, SLOT_RESTATE_KINDS } from './gearfusion.js';
 import { isId, GEAR_UPGRADE_PAID_FROM } from './gear.js';
 import { RACE as HORSE_RACE, WIN_PER_ENTRY, TOP3_FROM, placePay, HORSE_LEVEL, fieldOk, pickWinner, raceOrder, raceDay as horseRaceDay, raceSeal, levelCost } from './horserace.js';
-import { CUP, cupRun, cupPay, cupDivision, cupDivisionOk, fighterOk as cupFighterOk, testSizeOk as cupTestSizeOk, CUP_WEEK, cupCloseAt, cupOpenAt, cupWeekId, cupWeekPlace, cupWeekRound, cupWeekRun, cupWeekSeal, sizeOk as cupSizeOk, weekOk as cupWeekOk } from './cup.js';
+import { CUP, CUP_POOL, cupPoolWeek, cupPoolPay, cupRun, cupPay, cupDivision, cupDivisionOk, fighterOk as cupFighterOk, testSizeOk as cupTestSizeOk, CUP_WEEK, cupCloseAt, cupOpenAt, cupWeekId, cupWeekPlace, cupWeekRound, cupWeekRun, cupWeekSeal, sizeOk as cupSizeOk, weekOk as cupWeekOk } from './cup.js';
 import { BET, betPayout, openAt as betOpenAt, closeAt as betCloseAt, betRaceId, betResult, betRound, betSeal, laneOk as betLaneOk, stakeOk as betStakeOk } from './horsebet.js';
 import { TRAINING } from './data.js';
 import { WORKYARD, YARDS, LEVEL_TARGETS, levelCost as yardLevelCost } from './workyard.js';
@@ -744,7 +744,8 @@ export const RULES = {
       if (!cupWeekOk(a.week) || r.week !== a.week || !cupDivisionOk(a.division) || r.division !== a.division || !cupFighterOk(a.me)) return false;
       if (draw.round !== cupWeekRound(a.week, ctx?.info)) return false;
       if (!heroRankFitOk(ctx, (rarity) => a.division === cupDivision(rarity))) return false;
-      const entry = ctx?.act ? milli(priced(CUP.entry, dataOf(ctx.act))) : milli(CUP.entry);
+      const entry = a.free === true ? 0 : ctx?.act ? milli(priced(CUP.entry, dataOf(ctx.act))) : milli(CUP.entry);
+      const pool = cupPoolWeek(a.week);
       const id = ctx?.entry ? dataOf(ctx.entry).actionId : null;
       const field = extra && Array.isArray(extra.field) ? extra.field : null;
       const sealOk = async () => field && (await cupWeekSeal({ week: a.week, division: a.division, round: draw.round, chain: draw.chain, field })) === r.seal;
@@ -754,7 +755,7 @@ export const RULES = {
         if (!field) return null;
         return (await sealOk()) && field.length === r.n && !field.some((x) => x.id === id) && (bookTimed(extra, draw, ctx) || null);
       }
-      if (!cupSizeOk(r.n) || !Number.isSafeInteger(r.place) || r.pay !== cupPay(r.place, r.n)) return false;
+      if (!cupSizeOk(r.n) || !Number.isSafeInteger(r.place) || r.pay !== (pool ? cupPoolPay(a.division, r.place) + entry : cupPay(r.place, r.n))) return false;
       if (!field) return null;
       if (!(await sealOk()) || field.length !== r.n) return false;
       const me = field.find((x) => x.id === id);
@@ -1506,10 +1507,10 @@ export function boxPityOk(rev, r, entries) {
 
 export function passItemsOk(a) {
   if (Array.isArray(a?.claims) && new Set(a.claims.map(json)).size !== a.claims.length) return false;
-  const claims = Array.isArray(a?.claims) ? a.claims.map((c) => (Array.isArray(c) ? [c[1], c[2]] : [])) : [[a?.level, a?.track]];
+  const claims = Array.isArray(a?.claims) ? a.claims.map((c) => (Array.isArray(c) ? [c[1], c[2], c[0]] : [])) : [[a?.level, a?.track, a?.season ?? 1]];
   const want = [];
-  for (const [level, track] of claims) {
-    const items = Number.isSafeInteger(level) && (track === 'free' || track === 'paid') ? rewardOf(level, track) : null;
+  for (const [level, track, season] of claims) {
+    const items = Number.isSafeInteger(level) && Number.isSafeInteger(season) && season >= 1 && (track === 'free' || track === 'paid') ? rewardOf(level, track, season) : null;
     if (!items) return false;
     want.push(...items);
   }
@@ -1530,6 +1531,18 @@ function passClaimKeys(x) {
   if (!Number.isFinite(x.ts) || r.level === undefined) return null;
   const season = seasonOf(x.ts);
   return [{ level: r.level, track: r.track, season, sure: seasonOf(x.ts - PASS_SEASON_SLACK_MS) === season && seasonOf(x.ts + PASS_SEASON_SLACK_MS) === season }];
+}
+
+export const PASS_SEASON2_FROM = Date.UTC(2026, 11, 15);
+
+export function passSeasonOk(act) {
+  const r = dataOf(act).refs || {};
+  if (!Number.isFinite(act.ts)) return true;
+  const lo = seasonOf(act.ts - PASS_SEASON_SLACK_MS);
+  const hi = seasonOf(act.ts + PASS_SEASON_SLACK_MS);
+  if (Array.isArray(r.claims)) return r.claims.every((c) => !Array.isArray(c) || !Number.isSafeInteger(c[0]) || c[0] <= hi);
+  if (r.season === undefined) return true;
+  return Number.isSafeInteger(r.season) && r.season >= lo && r.season <= hi;
 }
 
 export function passClaimOnce(act, entries) {
@@ -2029,6 +2042,8 @@ const betWindowOpen = (day, ts) => (ts < HORSE_BET_DAYLONG_FROM ? day * 86400e3 
 
 export const CUP_WEEK_FROM = Date.UTC(2026, 11, 8, 12, 0);
 
+export const CUP_POOL_FROM = Date.UTC(2026, 11, 10, 23, 0);
+
 export const HERO_STAKE_FROM = Date.UTC(2026, 11, 4, 10, 0);
 
 export const WORKYARD_FROM = Date.UTC(2026, 11, 7, 15, 0);
@@ -2207,7 +2222,10 @@ const PRICES = {
   lottery: (a, d) => (a.held === true ? 0 : d.from !== 'war' && Number.isSafeInteger(a.n) && a.n >= 1 && a.n <= LOTTERY.maxTickets ? milli(a.n * priced(LOTTERY.price, d)) : NaN),
   cupWeek: (a, d, act) => (d.from !== 'war' && cupWeekOk(a.week)
     && !(Number.isFinite(act?.ts) && (act.ts < CUP_WEEK_FROM || act.ts < cupOpenAt(a.week) || act.ts >= cupCloseAt(a.week)))
-    ? milli(priced(CUP.entry, d)) : NaN),
+    ? (a.free === true
+      ? (cupPoolWeek(a.week) && !(Number.isFinite(act?.ts) && act.ts < CUP_POOL_FROM) ? 0 : NaN)
+      : a.free === undefined && a.week <= CUP_POOL.fromWeek ? milli(priced(CUP.entry, d)) : NaN)
+    : NaN),
   workyard: (a, d, act) => {
     if ((Number.isFinite(act?.ts) && act.ts < WORKYARD_FROM) || !workyardRefsOk(a)) return NaN;
     if (a.do !== 'hire') return 0;
@@ -2322,6 +2340,13 @@ function bolsaPart(fv) {
   if (!fv || typeof fv !== 'object') return NaN;
   const parts = Array.isArray(fv.parts) ? fv.parts : [fv];
   return parts.filter((p) => p?.program === 'bolsa').reduce((t, p) => t + (isAmount(p.amount) ? p.amount : NaN), 0);
+}
+
+function grantVoided(x) {
+  const fv = dataOf(x).refs?.farmVoid;
+  if (fv === undefined) return false;
+  const parts = fv && typeof fv === 'object' && Array.isArray(fv.parts) ? fv.parts : [fv];
+  return !parts.length || parts.some((p) => p?.program !== 'referral');
 }
 
 export const GRANT_CHECKED = new Set(['grantPay', 'grantVoid', 'withdraw', 'withdrawEarly']);
@@ -2667,11 +2692,13 @@ export function grantPayHistoryOk(e, entries) {
   const DAY = 864e5;
   const r = dataOf(e).refs || {};
   const unread = (x) => hiddenRow(x) || (maskedRow(x) && (GRANT_CHECKED.has(x.kind) || x.kind === 'grantJoin' || x.kind === 'dailyChest'));
-  const join = span.filter((x) => x.kind === 'grantJoin' && !hiddenRow(x)).at(-1);
+  const joins = span.filter((x) => x.kind === 'grantJoin' && !hiddenRow(x));
+  if (joins.length > 1) return false;
+  const join = joins[0];
   if (!join) return whole && wipe?.kind !== 'accountMoveIn' && !span.some(unread) ? false : null;
   if (maskedRow(join)) return null;
   const after = span.filter((x) => x.seq > join.seq);
-  if (after.some((x) => !unread(x) && dataOf(x).refs?.farmVoid !== undefined)) return false;
+  if (after.some((x) => !unread(x) && grantVoided(x))) return false;
   const opens = (k) => join.ts + (G.firstAfterDays + k * G.cycleDays) * DAY;
   if (!(e.ts >= opens(r.cycle) && e.ts < opens(r.cycle + 1))) return false;
   const open = after.some(unread);
@@ -2775,10 +2802,14 @@ export const STATIC_RULES = {
   marketBuy: {
     check: (r, d, x) => {
       if (r.inviteLink !== undefined && (r.inviteLink !== true || r.roiInv === undefined)) return false;
+      if (r.p2p !== undefined && (r.p2p !== true || r.roiInv === undefined || r.inviteLink !== undefined
+        || !Number.isSafeInteger(r.salesOff) || r.salesOff < 0)) return false;
+      if (r.p2p === undefined && r.salesOff !== undefined) return false;
       if (r.roiOut === undefined) return null;
       if (r.roiInv !== undefined) {
         const ts = x?.ts;
-        return d?.from === 'wallet' && Number.isSafeInteger(r.price) && r.price > 0 && r.roiInv === (r.inviteLink === true ? 0 : r.price)
+        const inv = r.inviteLink === true ? 0 : r.p2p === true ? r.price - r.salesOff : r.price;
+        return d?.from === 'wallet' && Number.isSafeInteger(r.price) && r.price > 0 && r.roiInv === inv && r.roiInv >= 0
           && Number.isSafeInteger(ts) && r.roiTax === Math.round(taxOf(r.price / 1000, ts) * 1000)
           && Number.isSafeInteger(r.roiPass) && r.roiPass >= 0 && r.roiOut === Math.max(0, Math.min(r.price - r.roiTax, r.roiPass));
       }
@@ -3355,6 +3386,22 @@ export function legLevelsOk(rev, r, entries) {
   return true;
 }
 
+export const AWAY_DAYS_FROM = Date.UTC(2026, 10, 30, 19);
+const DAY_MS = 86400e3;
+
+export function legsCutOk(kind, r) {
+  const legs = r?.engine?.legs;
+  if (!Array.isArray(legs)) return true;
+  const cut = MINT_TIER.convertAt;
+  const days = kind === 'away' && r.to >= AWAY_DAYS_FROM;
+  for (const l of legs) {
+    if (!l || !Number.isFinite(l.from) || !Number.isFinite(l.to)) continue;
+    if (l.from < cut && cut < l.to) return false;
+    if (days && Math.floor(l.from / DAY_MS) * DAY_MS + DAY_MS < l.to) return false;
+  }
+  return true;
+}
+
 async function huntCheck(u, r, info, draw, ctx, kind) {
   if (r.engine === undefined && !(legacyOk(ctx) && draw && roundTime(draw.round, info) < HUNT_ENGINE_FROM)) return false;
   if (!legacyOk(ctx) && (r.fixed !== true || (r.engine?.legs || []).some((l) => l?.farmDays === undefined || isFarmDaysTable0(l.farmDays) || (l?.castle >= 0 && l.castleBonus === undefined)))) return false;
@@ -3363,6 +3410,7 @@ async function huntCheck(u, r, info, draw, ctx, kind) {
   if (Array.isArray(r.drops) && r.drops.length && r.dropRolls === undefined) return false;
   if ((r.engine?.legs || []).some((l) => l?.oilUntil > 0)) return false;
   if ((r.engine?.legs || []).some((l) => legHeroesBad(l?.heroes, l?.from))) return false;
+  if (!legsCutOk(kind ?? ctx?.entry?.kind, r)) return false;
   if (Array.isArray(r.dropRolls) && !r.dropRolls.filter((x) => x?.[1] === 'wave').every((x, i) => x[2] === i + 1)) return false;
   if (ctx?.entry && ctx.entries && !huntSpanOk(ctx.entry, r, ctx.entries)) return false;
   const actionId = ctx?.entry ? dataOf(ctx.entry).actionId ?? null : null;
@@ -4011,11 +4059,13 @@ export async function verifyEntry(e, entries, opts = {}) {
     const cr = await checkClaimRef(e, d, opts.claimRef);
     if (cr) steps.claim = cr;
     if (cr === 'bad') return bad('claimRef');
+    const unpinnedBridge = !!d.refs?.bridge && opts.claimRef.bridgeFrom == null;
     if ((cr === 'pending' || cr === 'ok') && refundOf(d.actionId, entries)) {
-      const unpinnedBridge = !!d.refs?.bridge && opts.claimRef.bridgeFrom == null;
       if (cr === 'ok' && !unpinnedBridge) return bad('claimRef');
+      if (cr === 'ok' && unpinnedBridge) return done({ status: 'wait', steps, why: 'bridgePin' });
       steps.claim = 'refunded';
     }
+    if (cr === 'ok' && unpinnedBridge && steps.claim === 'ok') return done({ status: 'wait', steps, why: 'bridgePin' });
     if (cr === 'fail' || cr === 'unchecked') return done({ status: 'wait', steps, why: 'claimRef' });
   }
   const squireRef = d.refs?.usd ?? d.refs?.dayRef;
@@ -4117,6 +4167,7 @@ export async function verifyEntry(e, entries, opts = {}) {
     if (act.kind === 'achievement' && achievementTwin(act, entries)) return bad('bound', round);
     if (act.kind === 'passLevel' && act.redacted !== true && dataOf(act).stage === 'act') {
       if (!passCreditOk(act)) return bad('amount', round);
+      if (!passSeasonOk(act)) return bad('bound', round);
       const once = passClaimOnce(act, entries);
       if (once === false) return bad('bound', round);
       if (once === null && !entries.some((x) => x.seq === 1)) return done({ status: 'wait', steps, why: 'act', round });

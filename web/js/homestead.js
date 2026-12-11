@@ -390,6 +390,21 @@ export const restGainSec = (h, hunger, now, dt, slow = false) => {
 };
 export const huntBlockedAt = (h, hunger, now) => !hungerSlowAt(now) && starvingAt(h, hunger, now);
 
+export const SQUIRE_FEED_FROM = Date.UTC(2026, 11, 10, 12);
+export const squireFeedAt = (from) => Number(from) >= SQUIRE_FEED_FROM;
+export const SQUIRE_DISHES = DISHES.slice().sort((a, b) => HOMESTEAD.recipes[a].energy - HOMESTEAD.recipes[b].energy);
+export const squirePantry = (r) => SQUIRE_DISHES.reduce((n, k) => n + Math.max(0, Math.floor(Number(r?.barn?.goods?.[k]) || 0)), 0);
+export function squireServe(r, n) {
+  const used = {};
+  for (let i = 0; i < n; i++) {
+    const dish = SQUIRE_DISHES.find((k) => r.barn.goods[k] > 0);
+    if (!dish) break;
+    if (!--r.barn.goods[dish]) delete r.barn.goods[dish];
+    used[dish] = (used[dish] || 0) + 1;
+  }
+  return used;
+}
+
 export function eatBlock(r, h, max, dish, now, cap, hunger = false) {
   if (!DISHES.includes(dish)) return 'dish';
   if (!(r.barn.goods[dish] > 0)) return 'none';

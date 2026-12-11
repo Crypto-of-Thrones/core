@@ -35,7 +35,7 @@ const inUsd = (usd) => ({ usd, price: refCot(usd) });
 
 export const OFFER_LOCK_DAYS = 30;
 
-export const MAX_LIVE_OFFERS = 2;
+export const MAX_LIVE_OFFERS = 4;
 
 export const OFFER_USD_FROM = Date.UTC(2026, 11, 10, 12, 0);
 
@@ -142,6 +142,8 @@ export const listSol = (items) => Number((offerValue(items) / SOL_RATE).toFixed(
 export const discountAt = (step, cot) => Math.round((1 - cot / offerValue(step.items)) * 100);
 
 export const discountOf = (step) => discountAt(step, step.price);
+
+export const liveDiscount = (step, cot) => discountAt(step, cot > 0 ? cot : step.price);
 
 export function offerRolls(items) {
   const order = Object.keys(RARITIES).reverse();

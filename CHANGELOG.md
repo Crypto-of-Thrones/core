@@ -6,6 +6,19 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-10
+
+### Changed
+
+- **Verifier**: changed `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/replay-hunt-test.mjs`, `tools/verify/verify.mjs`.
+- **Rules**: changed `web/js/cup.js`, `web/js/data.js`, `web/js/homestead.js`, `web/js/horses.js`, `web/js/huntengine.js`, `web/js/lottery.js`, `web/js/marketrules.js`, `web/js/passrules.js`, `web/js/promos.js`.
+- **Repository**: changed `README.md`.
+
+### Fixed
+
+- External reports, listed with their researchers in the release notes.
+
 ## [0.1.13] - 2026-12-09
 
 ### Changed

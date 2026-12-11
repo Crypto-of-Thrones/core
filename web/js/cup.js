@@ -162,6 +162,21 @@ export const CUP_WEEK = Object.freeze({
   nameMax: 24,
 });
 
+export const CUP_POOL = Object.freeze({
+  fromWeek: 2971,
+  prize: Object.freeze({ mythic: 10000, legendary: 8000, epic: 6000, rare: 4000, uncommon: 2000, common: 1000 }),
+  shares: Object.freeze([75, 18.75, 6.25]),
+});
+
+export const cupPoolWeek = (week) => Number.isSafeInteger(week) && week >= CUP_POOL.fromWeek;
+
+export const cupWeekEntry = (week) => (cupPoolWeek(week) ? 0 : CUP.entry);
+
+export const cupPoolPay = (division, place) => {
+  const pool = Object.hasOwn(CUP_POOL.prize, division) ? CUP_POOL.prize[division] : 0;
+  return place >= 0 && place < CUP_POOL.shares.length ? Math.floor((pool * 1000 * CUP_POOL.shares[place]) / 100) : 0;
+};
+
 export const CUP_WEEK_KIND = 'cupWeek';
 
 const WEEK_MS = 7 * 86400e3;

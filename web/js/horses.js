@@ -12,6 +12,8 @@ export const horseDef = (x) => {
   return (Object.hasOwn(HORSES, k) ? HORSES[k] : Object.hasOwn(FUSED_HORSES, k) ? FUSED_HORSES[k] : null);
 };
 
+export const mountSheetRarity = (r) => r;
+
 export const horseRank = (r) => (Object.hasOwn(FUSED_HORSES, r) ? HORSE_RARITIES.length : HORSE_RARITIES.indexOf(r));
 
 const artKey = (rarity) => rarity;

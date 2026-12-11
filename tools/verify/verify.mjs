@@ -170,7 +170,9 @@ export function notFinalReasons(rows) {
   if (n('SIG') - norule) reasons.push({ code: 'sig', count: n('SIG') - norule });
   if (norule) reasons.push({ code: 'norule', count: norule });
   if (n('HIDDEN')) reasons.push({ code: 'hidden', count: n('HIDDEN') });
-  if (n('WAIT')) reasons.push({ code: 'wait', count: n('WAIT') });
+  const pin = rows.filter((x) => x.label === 'WAIT' && x.why === 'bridgePin').length;
+  if (n('WAIT') - pin) reasons.push({ code: 'wait', count: n('WAIT') - pin });
+  if (pin) reasons.push({ code: 'bridgePin', count: pin });
   const claim = rows.filter((x) => x.steps?.claim === 'pending').length;
   if (claim) reasons.push({ code: 'claim', count: claim });
   return reasons;
@@ -183,6 +185,7 @@ function reasonText(x) {
   if (x.code === 'hidden') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} hidden by the public view (wallets shortened or data withheld), not verified here: the account verifies them in full in its Statement`;
   if (x.code === 'anchors') return `${x.count} ${x.count === 1 ? 'anchor' : 'anchors'} not final (${x.pending} pending, ${x.unchecked} not read on chain${x.known ? `, ${x.known} anchored late after a recorded outage` : ''})`;
   if (x.code === 'claim') return `${x.count} ${x.count === 1 ? 'withdrawal' : 'withdrawals'} with no on-chain claim found yet`;
+  if (x.code === 'bridgePin') return `${x.count} bridge ${x.count === 1 ? 'withdrawal' : 'withdrawals'} with a matching payout whose source account was not pinned: only a run pinned by the team (--bridge-from) closes ${x.count === 1 ? 'it' : 'them'}`;
   if (x.code === 'known') return x.why;
   if (x.code === 'window') return 'a limited run (--from or --days) does not see the entries before its window, so once-only checks cannot be final';
   return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} still waiting for a check`;

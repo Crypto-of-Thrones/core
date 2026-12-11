@@ -130,6 +130,11 @@ export function ticketStats(draws) {
   return { played, days: played.length, tickets, spent: tickets * LOTTERY.price, wins: wins.length, won: wins.reduce((s, x) => s + x.won, 0) };
 }
 
+export function prizeUsd(tok, usdPerCot) {
+  const usd = Number(tok) * Number(usdPerCot);
+  return Number(usdPerCot) > 0 && Number.isFinite(usd) && usd >= 0.01 ? usd : 0;
+}
+
 export function ticketBlock(rec, n, wallet) {
   if (!Number.isInteger(n) || n < 1) return t('lottery.block.pick', null, 'Pick how many tickets to buy.');
   if (rec.tickets + n > LOTTERY.maxTickets) return t('lottery.block.max', { max: LOTTERY.maxTickets }, 'A lord can hold up to {max} tickets a day.');

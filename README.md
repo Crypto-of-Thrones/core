@@ -105,6 +105,7 @@ any hidden entry when the ledger was not read from the official game API, see be
 | `--known SEQ:HASH` | Pin an entry you saved earlier; a rewritten history then fails |
 | `--program ID` | The program id whose ledger head anchors the epochs |
 | `--anchor-key PUBKEY` | The key that must sign the anchoring transactions. A Memo anchor (devnet beta) always needs one: anyone can send a Memo with the right text, so without the game's anchoring key a Memo anchor reads `unchecked` and the run exits 3. A game build passes its own key by itself (the build profile's `MEMO_ANCHOR_KEY`); this repository's profile leaves it out, so give the key here |
+| `--bridge-from TOKEN_ACCOUNT` | Pin the token account a bridge withdrawal (`refs.bridge`) must be paid from. Without it, a payout that matches the withdrawal (net, wallet, memo, game mint, one sender) only shows that someone paid it, not that the game did: the row stays `WAIT` (why `bridgePin`) and the run is never final. Closing a bridge withdrawal for good needs a run pinned by the team to the game's payout account; this repository does not publish that account |
 | `--context` | Read the public record a collective prize replays from (the Lottery day, the World Boss event, the Vigil fight), as the Statement does; required by `--mainnet` for those prizes |
 | `--rules-ref COMMIT` | The commit of the rule code you are running (see below) |
 | `--json` | Machine-readable output |
@@ -125,7 +126,8 @@ reason: entries recorded under other rules (their replay was not run), anchors s
 not read on chain, entries still waiting for a step, or a run limited by `--from` or `--days`
 that did not reach seq 1 (the checks that a reward is paid only once cannot see the entries
 before the window). With `--json` the same reasons are in the `reasons` array (`code` `rules`
-with the `commits`, `anchors` with `pending` and `unchecked`, `wait`, or `window`). A `PASS, NOT FINAL` run exits with code 0 only when none of the `NOT VERIFIED` rules
+with the `commits`, `anchors` with `pending` and `unchecked`, `wait`, `bridgePin` for a bridge
+withdrawal whose payout source was not pinned with `--bridge-from`, or `window`). A `PASS, NOT FINAL` run exits with code 0 only when none of the `NOT VERIFIED` rules
 below applies; each of them prints its own `NOT VERIFIED` line and exits with code 3, never 0.
 
 - **No draw replayed.** When the account has draws and none of them was replayed (all recorded

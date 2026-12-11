@@ -10,7 +10,7 @@ import { auditEntryHash, GENESIS } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
 import { REALM_LIVE } from '../web/js/realmlive.js';
 import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM, MINT_NO_E_UNTIL, HOLD_FARM, holdStartOf, holdFarmAt } from '../web/js/huntengine.js';
-import { HUNGER_SLOW_FROM } from '../web/js/homestead.js';
+import { HUNGER_SLOW_FROM, SQUIRE_FEED_FROM, SQUIRE_DISHES, squirePantry, squireServe } from '../web/js/homestead.js';
 import { replayInput } from './replay-hunt.mjs';
 
 const { HOMESTEAD } = await import('../web/js/data.js');
@@ -185,6 +185,48 @@ await test('CRY-1203 hungerSlow: from HUNGER_SLOW_FROM a hungry mercenary hunts 
   assert.equal(checkHour(hourOf({ ...rec, from: T1 - HOUR, to: T1 }), PVP.share).why, 'hungerSlow', 'refused on an older leg');
   assert.equal(checkHour(hourOf({ ...rec, hunger: false }), PVP.share).why, 'hungerSlow', 'refused without the food rule');
   assert.notEqual(checkHour(hourOf(rec), PVP.share).why, 'hungerSlow');
+});
+
+await test('CRY-1238 squireFeed: on a span away the Squire feeds hungry resting mercenaries from the pantry, replays alike', () => {
+  const T1 = SQUIRE_FEED_FROM + 2 * HOUR;
+  const opts = { live: false, ...RULES, hunger: true, oilUntil: 0, lots: [] };
+  const rec = legInput(roster(), T1, T1 + HOUR, { ...opts, pantry: 2 });
+  assert.equal(rec.squireFeed, 2, 'recorded on a span away with a Squire and the food rule');
+  assert.equal(legInput(roster(), T1, T1 + HOUR, { ...opts, pantry: 0 }).squireFeed, undefined, 'never with an empty pantry');
+  assert.equal(legInput(roster(), T1, T1 + HOUR, { ...opts, pantry: 2, live: true }).squireFeed, undefined, 'never on a live leg');
+  assert.equal(legInput(roster(), T1, T1 + HOUR, { ...opts, pantry: 2, squire: false }).squireFeed, undefined, 'never without a Squire');
+  assert.equal(legInput(roster(), SQUIRE_FEED_FROM - HOUR, SQUIRE_FEED_FROM, { ...opts, pantry: 2 }).squireFeed, undefined, 'never before the cut');
+  const run = runLeg(rec);
+  assert.equal(run.meals.length, 2, 'two meals out of a pantry of two');
+  assert.ok(run.meals.every(([, at]) => at === T1), 'served at the first step');
+  const big = runLeg(legInput(roster(), T1, T1 + HOUR, { ...opts, pantry: 99 }));
+  const fedIds = new Set(big.meals.filter(([, at]) => at === T1).map(([id]) => id));
+  for (const h of roster()) if (fedIds.has(h.id)) assert.ok(['rest', 'idle'].includes(h.status) && !h.trial, 'only resting or benched paid mercenaries eat at the start');
+  assert.equal(big.meals.length, new Set(big.meals.map(([id]) => id)).size, 'one meal per mercenary in a day');
+  const old = { ...rec };
+  delete old.squireFeed;
+  const gross = (r) => replayHour({ v: ENGINE_V, legs: [r] }).gross;
+  assert.ok(gross(rec) >= gross(old), 'fed mercenaries rest faster, so they never farm less');
+  assert.deepEqual(replayHour({ v: ENGINE_V, legs: [JSON.parse(JSON.stringify(rec))] }), replayHour({ v: ENGINE_V, legs: [rec] }), 'deterministic replay');
+  const hourOf = (l) => ({ from: l.from, to: l.to, engine: { v: ENGINE_V, legs: [l] } });
+  assert.notEqual(checkHour(hourOf(rec), PVP.share).why, 'squireFeed');
+  assert.equal(checkHour(hourOf({ ...rec, live: true }), PVP.share).why, 'squireFeed', 'refused on a live leg');
+  assert.equal(checkHour(hourOf({ ...rec, squire: false }), PVP.share).why, 'squireFeed', 'refused without the Squire');
+  assert.equal(checkHour(hourOf({ ...rec, squireFeed: 1.5 }), PVP.share).why, 'squireFeed', 'refused when not a whole count');
+  assert.equal(checkHour(hourOf({ ...rec, from: SQUIRE_FEED_FROM - HOUR, to: SQUIRE_FEED_FROM }), PVP.share).why, 'squireFeed', 'refused on an older leg');
+  const D = Math.ceil(T1 / 864e5) * 864e5;
+  const fed = roster().map((h) => ({ ...h, fedUntil: D }));
+  const cross = runLeg(legInput(fed, D - HOUR, D + HOUR, { ...opts, pantry: 99 }));
+  assert.ok(cross.meals.length > 0 && cross.meals.every(([, at]) => at >= D), 'meals only once the bar ran out at 00:00 UTC');
+});
+
+await test('CRY-1238 squireServe: the cheapest dishes leave the barn first, never below zero', () => {
+  const r = { barn: { goods: Object.fromEntries(SQUIRE_DISHES.map((k) => [k, 1])) } };
+  assert.equal(squirePantry(r), SQUIRE_DISHES.length);
+  const used = squireServe(r, SQUIRE_DISHES.length + 3);
+  assert.deepEqual(Object.keys(used), SQUIRE_DISHES, 'every dish once, cheapest first');
+  assert.equal(squirePantry(r), 0);
+  assert.equal(squirePantry(null), 0);
 });
 
 await test('CRY-1041 castleFarm: recorded only with a Squire on the farm per day focus, replays the same way twice', () => {
