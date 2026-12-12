@@ -2,7 +2,7 @@ import { GEAR, GEAR_SLOTS, GEAR_POWER, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL
 import { trainedMark } from './training.js';
 import { FORGE_MAX, forgeBonus, forgeLevelOf, rushPrice } from './expedition.js';
 import { t } from './i18nsafe.js';
-import { horseBonus, horsePower, mountOf } from './horses.js';
+import { horseBonus, horsePower, mountOf, isMercKey } from './horses.js';
 
 export const SLOTS = Object.keys(GEAR_SLOTS);
 
@@ -81,7 +81,7 @@ export function normalizeGear(g) {
   }
   const worn = new Set(Object.values(out.equipped).filter(Boolean));
   for (const [mid, slots] of Object.entries(g.mercs && typeof g.mercs === 'object' ? g.mercs : {})) {
-    if (!/^[A-Za-z0-9_:-]{1,64}$/.test(mid) || !slots || typeof slots !== 'object') continue;
+    if (!isMercKey(mid) || !slots || typeof slots !== 'object') continue;
     const keep = {};
     for (const s of ALL_SLOTS) {
       const id = slots[s];
@@ -224,9 +224,12 @@ export function wornByTest(g) {
   return (pieceId) => (g && pieceId ? wearer.get(pieceId) ?? null : null);
 }
 
-export const wearerGear = (g, mercId = null) => (mercId == null || mercId === 'hero' ? g : { items: g?.items || [], equipped: g?.mercs?.[mercId] || {} });
+export const wearerGear = (g, mercId = null) => (mercId == null || mercId === 'hero' ? g : { items: g?.items || [], equipped: (isMercKey(mercId) && g?.mercs?.[mercId]) || {} });
+
+const badMerc = (mercId) => mercId != null && mercId !== 'hero' && !isMercKey(mercId);
 
 export function equipPiece(g, pieceId, mercId = null, now = Date.now()) {
+  if (badMerc(mercId)) return null;
   const p = g?.items?.find((x) => x.id === pieceId);
   if (!p || !ALL_SLOTS.includes(p.slot)) return null;
   if (mercId == null || mercId === 'hero') {
@@ -240,6 +243,7 @@ export function equipPiece(g, pieceId, mercId = null, now = Date.now()) {
 }
 
 export function equipBlock(g, pieceId, mercId = null, now = Date.now()) {
+  if (badMerc(mercId)) return 'hero';
   const p = g?.items?.find((x) => x.id === pieceId);
   if (!p) return 'piece';
   if (wornBy(g, pieceId) !== null) return 'gearWorn';
@@ -260,6 +264,7 @@ export function unequipSlot(g, slot, mercId = null, now = Date.now()) {
     coolSlot(g, slot, now);
     return true;
   }
+  if (badMerc(mercId)) return false;
   const m = g?.mercs?.[mercId];
   if (!m?.[slot]) return false;
   delete m[slot];

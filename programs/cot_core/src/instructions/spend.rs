@@ -10,6 +10,22 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
@@ -144,7 +160,10 @@ pub fn spend_handler(
         bump,
         shares.burn,
     )?;
-    token_ops::transfer_from_vault(
+
+
+
+    token_ops::transfer_to_treasury(
         &ctx.accounts.token_program,
         &ctx.accounts.rewards_vault,
         &ctx.accounts.treasury,
@@ -152,6 +171,7 @@ pub fn spend_handler(
         &ctx.accounts.vault_authority,
         bump,
         shares.treasury,
+        ctx.remaining_accounts,
     )?;
     token_ops::transfer_from_vault(
         &ctx.accounts.token_program,

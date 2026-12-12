@@ -31,6 +31,7 @@ and check them against the public record, without trusting the game servers.
 - [Trust model](#trust-model)
 - [Threat model](#threat-model)
 - [Audit FAQ](#audit-faq)
+- [Security reviews](#security-reviews)
 - [Contributing and security](#contributing-and-security)
 - [License](#license)
 - [Official links](#official-links)
@@ -160,7 +161,7 @@ below applies; each of them prints its own `NOT VERIFIED` line and exits with co
   - **Read from the official game API** (`--base https://api.cot.gg`, exactly, and no `--file`).
     What the official API serves is the game server's own word, and a server that lies is out of
     scope of this tool (bounty policy, section 3). A `HIDDEN` row whose masked data still shows a
-    value change (a masked amount or a nonzero `delta`, a withdrawal for one) is a payment the
+    value change (a masked or nonzero `delta`, a withdrawal for one) is a payment the
     public view does not let the run check: it prints a `NOT VERIFIED: K hidden entries move value`
     line (`hiddenValue` in `--json`). A `HIDDEN` row that moves nothing (a wallet swap, a social
     link) gets the `WARNING` line and the exit code is not changed.
@@ -537,6 +538,16 @@ in full in the game's Statement.
 **I found a divergence. What now?** Open a "Draw divergence" or "Verification bug" issue with the
 account, the entry `seq` and the verifier output. If it could be exploited, write to hi@cot.gg
 first (see [SECURITY.md](SECURITY.md)).
+
+## Security reviews
+
+- **CertiK smart contract audit** (preliminary report, December 2026), in progress. The findings
+  and their fixes are listed in
+  [docs/security/certik-preliminary.md](docs/security/certik-preliminary.md) and in
+  [CHANGELOG.md](CHANGELOG.md). Program fixes take effect on mainnet
+  only after a program upgrade signed through the multisig, so check the deployed program hash
+  above before relying on one. Project page:
+  [skynet.certik.com/projects/crypto-of-thrones](https://skynet.certik.com/projects/crypto-of-thrones).
 
 ## Contributing and security
 

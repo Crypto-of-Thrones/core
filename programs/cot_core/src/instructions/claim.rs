@@ -22,6 +22,9 @@
 
 
 
+
+
+
 use anchor_lang::prelude::*;
 use anchor_lang::system_program::{self, Transfer};
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
@@ -29,10 +32,10 @@ use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 use crate::constants::*;
 use crate::errors::CotError;
 use crate::events::Claimed;
-use crate::math::claim_fee_net;
+use crate::math::{claim_fee_floor_slack, claim_fee_net};
 use crate::state::{Config, PlayerState};
 use crate::token_ops;
-use crate::voucher::{build_message, verify_voucher_signature, ClaimVoucher};
+use crate::voucher::{verify_voucher, ClaimVoucher};
 
 #[derive(Accounts)]
 pub struct ClaimWithVoucher<'info> {
@@ -119,18 +122,30 @@ pub fn claim_with_voucher_handler(ctx: Context<ClaimWithVoucher>, voucher: Claim
     );
 
 
-    let message = build_message(ctx.program_id, &player, &v);
-    verify_voucher_signature(
+
+
+    let lots = verify_voucher(
         &ctx.accounts.instructions_sysvar.to_account_info(),
         &config.voucher_signer,
-        &message,
+        ctx.program_id,
+        &player,
+        &v,
     )?;
 
 
 
     require!(v.amount >= config.min_claim, CotError::ClaimBelowMinimum);
     require!(v.lots_hash != [0u8; 32], CotError::MissingLotsHash);
-    let net = claim_fee_net(v.amount, v.fee, config.claim_tax.floor_bps, config.claim_max_fee_bps)?;
+
+
+    let slack = claim_fee_floor_slack(lots)?;
+    let net = claim_fee_net(
+        v.amount,
+        v.fee,
+        config.claim_tax.floor_bps,
+        config.claim_max_fee_bps,
+        slack,
+    )?;
 
     let ps = &ctx.accounts.player_state;
     if ps.last_claim_ts > 0 {

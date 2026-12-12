@@ -569,6 +569,19 @@ fn compute_units_stay_within_the_default_budget() {
         &settler,
     ));
 
+
+
+    let admin = env.admin.insecure_clone();
+    let i = ix(
+        cot_core::accounts::SetSettleCaps {
+            admin: pk_of(&admin),
+            config: env.config,
+            ledger_head: env.ledger_head,
+        },
+        cot_core::instruction::SetSettleCaps { caps: six_moves() },
+    );
+    rows.push(env.measure("set_settle_caps (window checkpoint)", &[i], &admin));
+
     println!("\n| Instruction (worst case) | cot_core CU | Transaction CU |");
     println!("|---|---:|---:|");
     for r in &rows {

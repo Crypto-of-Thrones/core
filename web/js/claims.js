@@ -23,9 +23,11 @@ export const WHEEL = [
   { items: [{ kind: 'level', n: 1 }], w: 12 },
   { items: [{ kind: 'train', n: 1 }], w: 4 },
   { items: [{ kind: 'gem', id: 'tidepearl', n: 1 }], w: 8 },
-  { items: [{ kind: 'joust', n: 1 }], w: 6 },
+  { items: [{ kind: 'potion', n: 8 }], w: 6 },
   { items: [{ kind: 'summon', n: 1 }], w: 2 },
 ];
+
+export const WHEEL_BEFORE_CRY1260 = Object.freeze({ 6: [{ kind: 'joust', n: 1 }] });
 const WHEEL_W = WHEEL.reduce((t, x) => t + x.w, 0);
 
 export const WHEEL_TURN_MS = 4600;
@@ -62,7 +64,7 @@ export const FIRSTS = [
   { id: 'run', stat: 'expeditions', label: t('claims.first.run', null, 'First Dungeon run'), items: [{ kind: 'xp', n: 100 }, { kind: 'potion', n: 5 }] },
   { id: 'voyage', stat: 'voyages', label: t('claims.first.voyage', null, 'First sea voyage'), items: [{ kind: 'xp', n: 100 }, { kind: 'gem', id: 'brinestone', n: 2 }] },
   { id: 'forge', stat: 'forged', label: t('claims.first.forge', null, 'First jewel forged'), items: [{ kind: 'xp', n: 100 }, { kind: 'gem', id: 'tidepearl', n: 1 }] },
-  { id: 'joust', stat: 'joustWins', label: t('claims.first.joust', null, 'First Joust win'), items: [{ kind: 'xp', n: 100 }, { kind: 'joust', n: 1 }] },
+  { id: 'joust', stat: 'joustWins', label: t('claims.first.joust', null, 'First Joust win'), items: [{ kind: 'xp', n: 100 }, { kind: 'potion', n: 8 }] },
   { id: 'raid', stat: 'raidsWon', label: t('claims.first.raid', null, 'First PvP raid won'), items: [{ kind: 'xp', n: 100 }, { kind: 'potion', n: 40 }] },
   { id: 'castle', stat: 'castles', label: t('claims.first.castle', null, 'First castle'), items: [{ kind: 'xp', n: 100 }, { kind: 'potion', n: 5 }] },
   { id: 'herobox', stat: 'heroBoxes', label: t('claims.first.herobox', null, 'First Hero Box'), items: [{ kind: 'xp', n: 80 }, { kind: 'train', n: 1 }] },
@@ -70,6 +72,8 @@ export const FIRSTS = [
   { id: 'wb', stat: 'wbDamage', label: t('claims.first.wb', null, 'First blow on a world boss'), items: [{ kind: 'xp', n: 120 }, { kind: 'potion', n: 5 }] },
   { id: 'withdraw', stat: 'withdrawals', label: t('claims.first.withdraw', null, 'First withdrawal'), items: [{ kind: 'xp', n: 150 }] },
 ];
+
+export const FIRSTS_BEFORE_CRY1260 = Object.freeze({ joust: [{ kind: 'xp', n: 100 }, { kind: 'joust', n: 1 }] });
 
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : 0);
 const int = (v, d = -1) => (Number.isInteger(v) ? v : d);

@@ -32,11 +32,12 @@ use solana_transaction::Transaction;
 
 use cot_core::constants::*;
 use cot_core::events::{
-    Claimed, ConfigUpdated, EpochSettled, LedgerReanchored, NonceCancelled, SettleCapsUpdated, SolPaid, Spent,
+    Claimed, ConfigUpdated, EpochSettled, LedgerReanchored, NonceCancelled, PlayerRegistered, SettleCapsUpdated, SolPaid,
+    Spent,
 };
 use cot_core::instructions::settle::{epoch_hash, SettleEpochArgs};
 use cot_core::state::{ClaimTax, Config, FeeSplit, LedgerHead, PlayerState, SettleAmounts};
-use cot_core::voucher::{build_message, ClaimVoucher};
+use cot_core::voucher::{build_message, build_message_v4, ClaimVoucher};
 
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const SYSTEM_PROGRAM: &str = "11111111111111111111111111111111";
@@ -44,6 +45,14 @@ const ED25519_PROGRAM: &str = "Ed25519SigVerify111111111111111111111111111";
 const DECIMALS: u8 = 6;
 const ONE: u64 = 1_000_000;
 const START_TS: i64 = 1_800_000_000;
+const TOKEN_2022_PROGRAM: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const MEMO_PROGRAM: &str = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+
+const MAX_TTL: i64 = 600;
+
+
+
+const CANCEL_WAIT: i64 = 300 + MAX_TTL + 1;
 const SOL: u64 = 1_000_000_000;
 
 
@@ -193,6 +202,9 @@ struct Env {
     settler: Keypair,
     treasury_sol: Keypair,
     voucher_key: SigningKey,
+
+
+    token_program: Pubkey,
     mint: Pubkey,
     treasury: Pubkey,
     config: Pubkey,
@@ -247,7 +259,7 @@ fn default_params(env: &Env) -> cot_core::InitializeParams {
             floor_bps: 300,
             decay_bps_per_day: 200,
         },
-        voucher_max_ttl_secs: 600,
+        voucher_max_ttl_secs: MAX_TTL,
         min_claim: ONE,
         min_wallet_balance: 2_500 * ONE,
         withdraw_fee_lamports: SOL / 100,
@@ -297,7 +309,7 @@ impl Env {
                 Account {
                     lamports: 2_039_280,
                     data: pack_token_account(&self.mint, owner, amount),
-                    owner: addr(TOKEN_PROGRAM),
+                    owner: to_addr(&self.token_program),
                     executable: false,
                     rent_epoch: 0,
                 },
@@ -308,6 +320,13 @@ impl Env {
 
 
     fn deploy() -> Env {
+        Env::deploy_with(TOKEN_PROGRAM)
+    }
+
+
+
+
+    fn deploy_with(token_program: &str) -> Env {
         let mut svm = LiteSVM::new();
         let so = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/deploy/cot_core.so");
         svm.add_program_from_file(to_addr(&cot_core::ID), so)
@@ -342,7 +361,7 @@ impl Env {
             Account {
                 lamports: 1_461_600,
                 data: pack_mint(&Pubkey::new_unique(), u64::MAX / 2),
-                owner: addr(TOKEN_PROGRAM),
+                owner: addr(token_program),
                 executable: false,
                 rent_epoch: 0,
             },
@@ -358,6 +377,7 @@ impl Env {
             settler,
             treasury_sol,
             voucher_key,
+            token_program: to_pk(&addr(token_program)),
             mint,
             treasury: Pubkey::default(),
             config: pda(&[CONFIG_SEED]),
@@ -389,7 +409,7 @@ impl Env {
                 treasury: self.treasury,
                 program: cot_core::ID,
                 program_data: program,
-                token_program: to_pk(&addr(TOKEN_PROGRAM)),
+                token_program: self.token_program,
                 system_program: to_pk(&addr(SYSTEM_PROGRAM)),
             },
             cot_core::instruction::Initialize { params },
@@ -406,7 +426,13 @@ impl Env {
 
 
     fn ready() -> Env {
-        let mut env = Env::deploy();
+        Env::ready_with(TOKEN_PROGRAM)
+    }
+
+
+
+    fn ready_with(token_program: &str) -> Env {
+        let mut env = Env::deploy_with(token_program);
         let params = default_params(&env);
         env.initialize(params).expect("initialize");
 
@@ -419,7 +445,7 @@ impl Env {
                 mint: env.mint,
                 funder_token,
                 rewards_vault: env.rewards_vault,
-                token_program: to_pk(&addr(TOKEN_PROGRAM)),
+                token_program: env.token_program,
             },
             cot_core::instruction::FundVault { amount: 100_000 * ONE },
         );
@@ -463,7 +489,7 @@ impl Env {
                 referral_vault: self.referral_vault,
                 events_vault: self.events_vault,
                 treasury: self.treasury,
-                token_program: to_pk(&addr(TOKEN_PROGRAM)),
+                token_program: self.token_program,
             },
             cot_core::instruction::Spend { amount, kind: 1, order_seq, profile },
         )
@@ -543,7 +569,7 @@ impl Env {
                 rewards_vault: self.rewards_vault,
                 treasury_sol: pk_of(&self.treasury_sol),
                 instructions_sysvar: to_pk(&addr("Sysvar1nstructions1111111111111111111111111")),
-                token_program: to_pk(&addr(TOKEN_PROGRAM)),
+                token_program: self.token_program,
                 system_program: to_pk(&addr(SYSTEM_PROGRAM)),
             },
             cot_core::instruction::ClaimWithVoucher { voucher },
@@ -599,7 +625,7 @@ impl Env {
                 config: self.config,
                 mint: self.mint,
                 new_treasury: None,
-                token_program: to_pk(&addr(TOKEN_PROGRAM)),
+                token_program: self.token_program,
             },
             cot_core::instruction::UpdateConfig { params },
         );
@@ -856,7 +882,7 @@ fn pause_does_not_block_vault_funding() {
             mint: env.mint,
             funder_token,
             rewards_vault: env.rewards_vault,
-            token_program: to_pk(&addr(TOKEN_PROGRAM)),
+            token_program: env.token_program,
         },
         cot_core::instruction::FundVault { amount: 10 * ONE },
     );
@@ -1522,7 +1548,7 @@ impl Env {
             referral_vault: self.referral_vault,
             events_vault: self.events_vault,
             treasury: self.treasury,
-            token_program: to_pk(&addr(TOKEN_PROGRAM)),
+            token_program: self.token_program,
         }
     }
 
@@ -1819,13 +1845,15 @@ fn settle_rejects_more_than_the_vaults_hold() {
     let mut env = Env::ready_ledger();
     let admin = env.admin.insecure_clone();
     let e = env.last_ended_epoch();
+
+
     let big = SettleAmounts {
-        burn: u64::MAX,
-        to_treasury: u64::MAX,
-        to_referral: u64::MAX,
-        to_events: u64::MAX,
-        from_events: u64::MAX,
-        from_referral: u64::MAX,
+        burn: MAX_SETTLE_CAP,
+        to_treasury: MAX_SETTLE_CAP,
+        to_referral: MAX_SETTLE_CAP,
+        to_events: MAX_SETTLE_CAP,
+        from_events: MAX_SETTLE_CAP,
+        from_referral: MAX_SETTLE_CAP,
     };
     env.set_settle_caps(&admin, big).unwrap();
     let events_v = token_amount(&env.svm, &env.events_vault);
@@ -1836,9 +1864,12 @@ fn settle_rejects_more_than_the_vaults_hold() {
     expect_err(env.settle(try_amounts(SettleAmounts { from_events: events_v + 1, ..Default::default() })), "InsufficientVault");
     expect_err(env.settle(try_amounts(SettleAmounts { from_referral: referral + 1, ..Default::default() })), "InsufficientVault");
     expect_err(env.settle(try_amounts(SettleAmounts { burn: rewards + 1, ..Default::default() })), "InsufficientVault");
+
+
+
     expect_err(
         env.settle(try_amounts(SettleAmounts { burn: u64::MAX, to_treasury: 1, ..Default::default() })),
-        "MathOverflow",
+        "SettleCapExceeded",
     );
 
     let all = SettleAmounts { from_events: events_v, to_treasury: rewards + events_v, ..Default::default() };
@@ -1948,6 +1979,12 @@ fn cancel_nonce_only_by_settler_and_only_after_expiry() {
     expect_err(env.cancel(&wallet, v), "VoucherNotExpired");
     env.warp(v.expiry - env.now());
     expect_err(env.cancel(&wallet, v), "VoucherNotExpired");
+
+
+    env.warp(1);
+    expect_err(env.cancel(&wallet, v), "VoucherNotExpired");
+    env.warp(MAX_TTL - 1);
+    expect_err(env.cancel(&wallet, v), "VoucherNotExpired");
     env.warp(1);
 
     for k in [&admin, &guardian, &p.kp] {
@@ -1976,7 +2013,7 @@ fn claim_and_cancel_of_one_nonce_never_both_succeed() {
     let wallet = pk_of(&p.kp);
     let v = env.voucher(10 * ONE, 1);
     env.claim_with(&p, v).unwrap();
-    env.warp(v.expiry - env.now() + 1);
+    env.warp(v.expiry - env.now() + MAX_TTL + 1);
 
     expect_err(env.cancel(&wallet, v), "NonceNotIncreasing");
     let ps: PlayerState = read(&env.svm, &p.state);
@@ -1993,10 +2030,15 @@ fn cancel_nonce_creates_the_player_state_of_a_new_wallet() {
     let token = env.set_token_account(&wallet, 100_000 * ONE);
     let p = Player { kp, token, state };
     let v = env.voucher(10 * ONE, 3);
-    env.warp(301);
+    env.warp(CANCEL_WAIT);
 
     let settler_before = lamports(&env.svm, &pk_of(&env.settler));
-    env.cancel(&wallet, v).unwrap();
+    let logs = env.cancel(&wallet, v).unwrap();
+
+
+    let reg = events::<PlayerRegistered>(&logs);
+    assert_eq!(reg.len(), 1);
+    assert_eq!((reg[0].player, reg[0].ts), (wallet, env.now()));
     let ps: PlayerState = read(&env.svm, &state);
     assert_eq!((ps.owner, ps.created_ts, ps.last_nonce, ps.last_cancelled_nonce), (wallet, env.now(), 3, 3));
     assert_eq!(ps.bump, Pubkey::find_program_address(&[PLAYER_SEED, wallet.as_ref()], &cot_core::ID).1);
@@ -2012,6 +2054,13 @@ fn cancel_nonce_creates_the_player_state_of_a_new_wallet() {
     assert!(env.send(&[i], &kp, &[]).is_err());
     expect_err(env.claim(&p, 10 * ONE, 3), "NonceNotIncreasing");
     env.claim(&p, 10 * ONE, 4).unwrap();
+
+
+    let v = env.voucher(10 * ONE, 5);
+    env.warp(CANCEL_WAIT);
+    let logs = env.cancel(&wallet, v).unwrap();
+    assert!(events::<PlayerRegistered>(&logs).is_empty());
+    assert_eq!(events::<NonceCancelled>(&logs).len(), 1);
 }
 
 #[test]
@@ -2021,7 +2070,7 @@ fn cancel_nonce_works_while_paused_and_keeps_other_players_apart() {
     let b = env.new_player();
     let guardian = env.guardian.insecure_clone();
     let v = env.voucher(10 * ONE, 1);
-    env.warp(301);
+    env.warp(CANCEL_WAIT);
     env.pause(&guardian).unwrap();
 
     env.cancel(&pk_of(&a.kp), v).unwrap();
@@ -2051,7 +2100,7 @@ fn cancel_nonce_requires_the_signed_voucher_of_that_wallet() {
     let s = pk_of(&settler);
     let key = env.voucher_key.clone();
     let v = env.voucher(10 * ONE, 1);
-    env.warp(301);
+    env.warp(CANCEL_WAIT);
 
 
     let alone = ix(env.cancel_accounts(&s, &wallet), cot_core::instruction::CancelNonce { voucher: v });
@@ -2101,6 +2150,260 @@ fn cancel_nonce_requires_the_signed_voucher_of_that_wallet() {
 
 
 
+#[test]
+fn cancel_waits_one_max_ttl_so_a_lower_live_voucher_still_pays() {
+    let mut env = Env::ready();
+    let p = env.new_player();
+    let wallet = pk_of(&p.kp);
+    let t0 = env.now();
+
+    let n1 = ClaimVoucher { expiry: t0 + MAX_TTL, ..env.voucher(10 * ONE, 1) };
+    let n2 = ClaimVoucher { expiry: t0 + 60, ..env.voucher(10 * ONE, 2) };
+
+
+    env.warp(61);
+    expect_err(env.cancel(&wallet, n2), "VoucherNotExpired");
+    let ps: PlayerState = read(&env.svm, &p.state);
+    assert_eq!(ps.last_nonce, 0);
+
+    env.claim_with(&p, n1).unwrap();
+
+
+    env.warp(n2.expiry + MAX_TTL - env.now() + 1);
+    env.cancel(&wallet, n2).unwrap();
+    let ps: PlayerState = read(&env.svm, &p.state);
+    assert_eq!((ps.last_nonce, ps.last_cancelled_nonce), (2, 2));
+}
+
+
+
+
+
+impl Env {
+
+    fn claim_v4_ixs(&self, player: &Player, v: ClaimVoucher, lots: u8) -> [Instruction; 2] {
+        let msg = build_message_v4(&cot_core::ID, &pk_of(&player.kp), &v, lots);
+        [Self::ed25519_ix(&self.voucher_key, &msg), self.claim_ix(player, v)]
+    }
+
+    fn claim_v4(&mut self, player: &Player, v: ClaimVoucher, lots: u8) -> Result<Vec<String>, String> {
+        let ixs = self.claim_v4_ixs(player, v, lots);
+        let kp = player.kp.insecure_clone();
+        self.send_logs(&ixs, &kp, &[])
+    }
+}
+
+#[test]
+fn v4_voucher_floor_allows_one_cent_per_signed_lot() {
+    let mut env = Env::ready();
+    let p = env.new_player();
+    let gross = 100 * ONE;
+    let floor = 3 * ONE;
+
+
+    let low = ClaimVoucher { fee: floor - 2 * FEE_CENT_BASE_UNITS - 1, ..env.voucher(gross, 1) };
+    expect_err(env.claim_v4(&p, low, 2), "ClaimFeeBelowFloor");
+    let ok = ClaimVoucher { fee: floor - 2 * FEE_CENT_BASE_UNITS, ..env.voucher(gross, 1) };
+    let logs = env.claim_v4(&p, ok, 2).unwrap();
+    let ev = events::<Claimed>(&logs);
+    assert_eq!((ev[0].gross, ev[0].fee, ev[0].net), (gross, ok.fee, gross - ok.fee));
+    let ps: PlayerState = read(&env.svm, &p.state);
+    assert_eq!(ps.last_nonce, 1);
+}
+
+#[test]
+fn v4_voucher_lot_count_must_be_1_to_max_claim_lots() {
+    let mut env = Env::ready();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    expect_err(env.claim_v4(&p, v, 0), "InvalidLotCount");
+    expect_err(env.claim_v4(&p, v, MAX_CLAIM_LOTS as u8 + 1), "InvalidLotCount");
+    expect_err(env.claim_v4(&p, v, u8::MAX), "InvalidLotCount");
+    env.claim_v4(&p, v, MAX_CLAIM_LOTS as u8).unwrap();
+}
+
+#[test]
+fn v4_lot_count_is_covered_by_the_signature() {
+    let mut env = Env::ready();
+    let p = env.new_player();
+
+
+    let v = ClaimVoucher { fee: 3 * ONE / 10 - 8 * FEE_CENT_BASE_UNITS, ..env.voucher(10 * ONE, 1) };
+    let mut ixs = env.claim_v4_ixs(&p, v, 2);
+    *ixs[0].data.last_mut().unwrap() = 8;
+    let kp = p.kp.insecure_clone();
+    assert!(env.send(&ixs, &kp, &[]).is_err());
+    let ps: PlayerState = read(&env.svm, &p.state);
+    assert_eq!(ps.last_nonce, 0);
+
+    let msg = build_message(&cot_core::ID, &pk_of(&p.kp), &v);
+    let mut forged = msg.to_vec();
+    forged[..12].copy_from_slice(VOUCHER_DOMAIN_V4);
+    forged.push(8);
+    let sig = env.voucher_key.sign(&msg).to_bytes();
+    let mut ed = Env::ed25519_ix(&env.voucher_key, &forged);
+    ed.data[48..112].copy_from_slice(&sig);
+    let ixs = [ed, env.claim_ix(&p, v)];
+    assert!(env.send(&ixs, &kp, &[]).is_err());
+}
+
+#[test]
+fn v4_voucher_can_be_cancelled_and_v3_still_claims() {
+    let mut env = Env::ready();
+    let p = env.new_player();
+    let wallet = pk_of(&p.kp);
+    let v = env.voucher(10 * ONE, 1);
+    env.warp(CANCEL_WAIT);
+    let settler = env.settler.insecure_clone();
+    let msg = build_message_v4(&cot_core::ID, &wallet, &v, 3);
+    let ixs = [
+        Env::ed25519_ix(&env.voucher_key, &msg),
+        ix(env.cancel_accounts(&pk_of(&settler), &wallet), cot_core::instruction::CancelNonce { voucher: v }),
+    ];
+    env.send(&ixs, &settler, &[]).unwrap();
+    let ps: PlayerState = read(&env.svm, &p.state);
+    assert_eq!((ps.last_nonce, ps.last_cancelled_nonce), (1, 1));
+
+    env.claim(&p, 10 * ONE, 2).unwrap();
+}
+
+
+
+
+
+
+
+
+fn pack_memo_required_account(mint: &Pubkey, owner: &Pubkey, amount: u64) -> Vec<u8> {
+    let mut d = pack_token_account(mint, owner, amount);
+    d.push(2);
+    d.extend_from_slice(&8u16.to_le_bytes());
+    d.extend_from_slice(&1u16.to_le_bytes());
+    d.push(1);
+    d
+}
+
+impl Env {
+
+    fn ready_memo_treasury() -> Env {
+        let mut env = Env::ready_with(TOKEN_2022_PROGRAM);
+        let admin = pk_of(&env.admin);
+        let amount = token_amount(&env.svm, &env.treasury);
+        env.svm
+            .set_account(
+                to_addr(&env.treasury),
+                Account {
+                    lamports: 2_100_000,
+                    data: pack_memo_required_account(&env.mint, &admin, amount),
+                    owner: addr(TOKEN_2022_PROGRAM),
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap();
+        env
+    }
+}
+
+
+fn memo_meta() -> AccountMeta {
+    AccountMeta { pubkey: addr(MEMO_PROGRAM), is_signer: false, is_writable: false }
+}
+
+#[test]
+fn classic_and_plain_token_2022_treasuries_need_no_memo_program() {
+    for program in [TOKEN_PROGRAM, TOKEN_2022_PROGRAM] {
+        let mut env = Env::ready_with(program);
+        let p = env.new_player();
+        let t0 = token_amount(&env.svm, &env.treasury);
+        let logs = env.spend_with(&p, 1_000 * ONE, 1, STANDARD).unwrap();
+        assert_eq!(token_amount(&env.svm, &env.treasury), t0 + 150 * ONE);
+        assert!(!logs.iter().any(|l| l.contains("cot_core treasury transfer")), "no memo without the Memo program");
+
+        let mut i = env.spend_ix(&p, 1_000 * ONE, 2, STANDARD);
+        i.accounts.push(memo_meta());
+        let kp = p.kp.insecure_clone();
+        let logs = env.send_logs(&[i], &kp, &[]).unwrap();
+        assert_eq!(token_amount(&env.svm, &env.treasury), t0 + 300 * ONE);
+        assert!(logs.iter().any(|l| l.contains("cot_core treasury transfer")), "memo logged");
+    }
+}
+
+#[test]
+fn spend_to_a_memo_required_treasury_emits_the_memo_first() {
+    let mut env = Env::ready_memo_treasury();
+    let p = env.new_player();
+    let t0 = token_amount(&env.svm, &env.treasury);
+
+    expect_err(env.spend_with(&p, 1_000 * ONE, 1, STANDARD), "TreasuryMemoProgramMissing");
+
+    env.spend_with(&p, 1_000 * ONE, 1, LOTTERY).unwrap();
+
+    let mut i = env.spend_ix(&p, 1_000 * ONE, 2, STANDARD);
+    i.accounts.push(memo_meta());
+    let kp = p.kp.insecure_clone();
+    let logs = env.send_logs(&[i], &kp, &[]).unwrap();
+    assert_eq!(token_amount(&env.svm, &env.treasury), t0 + 150 * ONE);
+    assert!(logs.iter().any(|l| l.contains("cot_core treasury transfer")), "memo logged");
+}
+
+
+const MEMO_V1_PROGRAM: &str = "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo";
+
+#[test]
+fn legacy_memo_v1_program_also_satisfies_a_memo_required_treasury() {
+
+
+
+    let mut env = Env::ready_memo_treasury();
+    let p = env.new_player();
+    let t0 = token_amount(&env.svm, &env.treasury);
+    let v1 = AccountMeta { pubkey: addr(MEMO_V1_PROGRAM), is_signer: false, is_writable: false };
+    let mut i = env.spend_ix(&p, 1_000 * ONE, 1, STANDARD);
+    i.accounts.push(v1.clone());
+    let kp = p.kp.insecure_clone();
+    let logs = env.send_logs(&[i], &kp, &[]).unwrap();
+    assert_eq!(token_amount(&env.svm, &env.treasury), t0 + 150 * ONE);
+    assert!(
+        logs.iter().any(|l| l.contains(MEMO_V1_PROGRAM)),
+        "the memo CPI went to Memo v1"
+    );
+
+    let admin = env.admin.insecure_clone();
+    env.init_ledger_head(&admin, settle_caps()).expect("init ledger head");
+    let last = env.last_ended_epoch();
+    let a = epoch_args(last, [7; 32], 1, LEDGER_GENESIS, SettleAmounts { to_treasury: 10 * ONE, ..Default::default() });
+    let s = env.settler.insecure_clone();
+    let mut i = ix(env.settle_accounts(&pk_of(&s)), cot_core::instruction::SettleEpoch { args: a });
+    i.accounts.push(v1);
+    env.send(&[i], &s, &[]).unwrap();
+    assert_eq!(token_amount(&env.svm, &env.treasury), t0 + 160 * ONE);
+}
+
+#[test]
+fn settle_to_a_memo_required_treasury_emits_the_memo_first() {
+    let mut env = Env::ready_memo_treasury();
+    let admin = env.admin.insecure_clone();
+    env.init_ledger_head(&admin, settle_caps()).expect("init ledger head");
+    let last = env.last_ended_epoch();
+    let t0 = token_amount(&env.svm, &env.treasury);
+    let a = epoch_args(last, [7; 32], 1, LEDGER_GENESIS, SettleAmounts { to_treasury: 10 * ONE, ..Default::default() });
+    expect_err(env.settle(a), "TreasuryMemoProgramMissing");
+    let s = env.settler.insecure_clone();
+    let mut i = ix(env.settle_accounts(&pk_of(&s)), cot_core::instruction::SettleEpoch { args: a });
+    i.accounts.push(memo_meta());
+    env.send(&[i], &s, &[]).unwrap();
+    assert_eq!(token_amount(&env.svm, &env.treasury), t0 + 10 * ONE);
+
+    let b = epoch_args(last + 1, [8; 32], 1, a.hash, SettleAmounts::default());
+    env.warp(LEDGER_EPOCH_SECS);
+    env.settle(b).unwrap();
+}
+
+
+
+
+
 
 
 
@@ -2125,7 +2428,8 @@ fn audit_cancel_nonce_expiry_and_nonce_are_not_bound_to_a_voucher() {
 
 
 
-    let past = ClaimVoucher { expiry: env.now() - 1, ..live };
+
+    let past = ClaimVoucher { expiry: env.now() - MAX_TTL - 1, ..live };
     let ixs = env.cancel_ixs(&s, &wallet, &key, &live, past);
     expect_err(env.send(&ixs, &settler, &[]), "VoucherMessageMismatch");
     expect_err(env.cancel(&wallet, live), "VoucherNotExpired");
@@ -2200,12 +2504,179 @@ fn settle_window_lets_roots_through_and_tracks_each_field() {
 
 
 
+
+
+
+
     env.set_settle_caps(&admin, SettleAmounts { burn: 100 * ONE, ..settle_caps() }).unwrap();
-    env.warp(SETTLE_WINDOW_SECS / 2);
+    let head: LedgerHead = read(&env.svm, &env.ledger_head());
+    assert_eq!(head.window_used.burn, 100 * ONE);
     let a3 = epoch_args(e + 3, [4; 32], 1, a2.hash, SettleAmounts { burn: ONE, ..Default::default() });
     expect_err(env.settle(a3), "SettleWindowCapExceeded");
-    env.warp(SETTLE_WINDOW_SECS);
+    env.warp(SETTLE_WINDOW_SECS / 2);
+    let a3 = epoch_args(e + 3, [4; 32], 1, a2.hash, SettleAmounts { burn: 51 * ONE, ..Default::default() });
+    expect_err(env.settle(a3), "SettleWindowCapExceeded");
+    let a3 = epoch_args(e + 3, [4; 32], 1, a2.hash, SettleAmounts { burn: 50 * ONE, ..Default::default() });
     env.settle(a3).unwrap();
+}
+
+
+
+
+
+
+
+#[test]
+fn certik_cot01_settle_caps_have_a_hard_ceiling() {
+    let mut env = Env::ready();
+    let admin = env.admin.insecure_clone();
+    assert_eq!(MAX_SETTLE_CAP, 2_000_000 * ONE);
+    let over = SettleAmounts { from_referral: MAX_SETTLE_CAP + 1, ..settle_caps() };
+    expect_err(env.init_ledger_head(&admin, over), "SettleCapAboveMax");
+    env.init_ledger_head(&admin, settle_caps()).unwrap();
+    expect_err(env.set_settle_caps(&admin, over), "SettleCapAboveMax");
+    let over = SettleAmounts { burn: u64::MAX, ..settle_caps() };
+    expect_err(env.set_settle_caps(&admin, over), "SettleCapAboveMax");
+    let max = SettleAmounts {
+        burn: MAX_SETTLE_CAP,
+        to_treasury: MAX_SETTLE_CAP,
+        to_referral: MAX_SETTLE_CAP,
+        to_events: MAX_SETTLE_CAP,
+        from_events: MAX_SETTLE_CAP,
+        from_referral: MAX_SETTLE_CAP,
+    };
+    env.set_settle_caps(&admin, max).unwrap();
+    let head: LedgerHead = read(&env.svm, &env.ledger_head());
+    assert_eq!(head.caps, max);
+}
+
+
+
+
+#[test]
+fn certik_cot02_epoch_length_update_keeps_epoch_usage() {
+    let mut env = Env::ready();
+    let admin = env.admin.insecure_clone();
+    env.update_config(&admin, cot_core::UpdateConfigParams { claim_cooldown_secs: Some(0), ..Default::default() })
+        .unwrap();
+    let players: Vec<Player> = (0..6).map(|_| env.new_player()).collect();
+
+    for q in players.iter().take(4) {
+        env.claim(q, 1_000 * ONE, 1).unwrap();
+    }
+    env.claim(&players[4], 500 * ONE, 1).unwrap();
+
+
+    env.update_config(&admin, cot_core::UpdateConfigParams { epoch_duration_secs: Some(86_400), ..Default::default() })
+        .unwrap();
+    let cfg: Config = read(&env.svm, &env.config);
+    assert_eq!(cfg.epoch_claimed, 4_500 * ONE);
+    expect_err(env.claim(&players[5], 1_000 * ONE, 1), "EpochCapExceeded");
+
+
+    env.update_config(&admin, cot_core::UpdateConfigParams { epoch_duration_secs: Some(3_600), ..Default::default() })
+        .unwrap();
+    let cfg: Config = read(&env.svm, &env.config);
+    assert_eq!((cfg.current_epoch, cfg.epoch_claimed), ((env.now() / 3_600) as u64, 4_500 * ONE));
+    expect_err(env.claim(&players[5], 501 * ONE, 1), "EpochCapExceeded");
+    env.claim(&players[5], 500 * ONE, 1).unwrap();
+
+
+    env.warp(3_600);
+    let q = env.new_player();
+    env.claim(&q, 1_000 * ONE, 1).unwrap();
+    let cfg: Config = read(&env.svm, &env.config);
+    assert_eq!(cfg.epoch_claimed, 1_000 * ONE);
+
+
+    env.warp(2 * 3_600);
+    env.update_config(&admin, cot_core::UpdateConfigParams { epoch_duration_secs: Some(7_200), ..Default::default() })
+        .unwrap();
+    let cfg: Config = read(&env.svm, &env.config);
+    assert_eq!((cfg.current_epoch, cfg.epoch_claimed), ((env.now() / 7_200) as u64, 0));
+}
+
+
+
+
+#[test]
+fn certik_cot03_cap_raise_is_not_retroactive() {
+    let mut env = Env::ready_ledger();
+    let admin = env.admin.insecure_clone();
+    let e = env.last_ended_epoch() - 10;
+    env.set_settle_caps(&admin, SettleAmounts { burn: 100 * ONE, ..settle_caps() }).unwrap();
+    let a0 = epoch_args(e, [1; 32], 1, LEDGER_GENESIS, SettleAmounts { burn: 100 * ONE, ..Default::default() });
+    env.settle(a0).unwrap();
+
+    env.warp(SETTLE_WINDOW_SECS / 2);
+    env.set_settle_caps(&admin, settle_caps()).unwrap();
+    let head: LedgerHead = read(&env.svm, &env.ledger_head());
+
+    assert_eq!((head.window_used.burn, head.last_settled_ts), (50 * ONE, env.now()));
+
+    let a1 = epoch_args(e + 1, [2; 32], 1, a0.hash, SettleAmounts { burn: 1_000 * ONE, ..Default::default() });
+    expect_err(env.settle(a1), "SettleWindowCapExceeded");
+    let a1 = epoch_args(e + 1, [2; 32], 1, a0.hash, SettleAmounts { burn: 950 * ONE, ..Default::default() });
+    env.settle(a1).unwrap();
+}
+
+
+
+
+#[test]
+fn certik_cot05_cot06_lowered_cap_recovers_within_one_window() {
+    let mut env = Env::ready_ledger();
+    let admin = env.admin.insecure_clone();
+    let e = env.last_ended_epoch() - 10;
+    let a0 = epoch_args(e, [1; 32], 1, LEDGER_GENESIS, SettleAmounts { burn: 1_000 * ONE, ..Default::default() });
+    env.settle(a0).unwrap();
+
+    env.set_settle_caps(&admin, SettleAmounts { burn: 100 * ONE, ..settle_caps() }).unwrap();
+    let head: LedgerHead = read(&env.svm, &env.ledger_head());
+    assert_eq!(head.window_used.burn, 100 * ONE);
+
+
+
+    env.warp(SETTLE_WINDOW_SECS / 2);
+    let a1 = epoch_args(e + 1, [2; 32], 1, a0.hash, SettleAmounts::default());
+    env.settle(a1).unwrap();
+    let probe = epoch_args(e + 2, [3; 32], 1, a1.hash, SettleAmounts { burn: 51 * ONE, ..Default::default() });
+    expect_err(env.settle(probe), "SettleWindowCapExceeded");
+
+
+    env.warp(SETTLE_WINDOW_SECS / 2);
+    let a2 = epoch_args(e + 2, [3; 32], 1, a1.hash, SettleAmounts { to_treasury: 10 * ONE, ..Default::default() });
+    env.settle(a2).unwrap();
+
+
+    let a3 = epoch_args(e + 3, [4; 32], 1, a2.hash, SettleAmounts { burn: 100 * ONE, ..Default::default() });
+    env.settle(a3).unwrap();
+}
+
+
+
+#[test]
+fn certik_cot09_reanchor_never_moves_back() {
+    let mut env = Env::ready_ledger();
+    let admin = env.admin.insecure_clone();
+    let e = env.last_ended_epoch() - 4;
+    let a0 = epoch_args(e, [1; 32], 1, LEDGER_GENESIS, SettleAmounts::default());
+    env.settle(a0).unwrap();
+    let a1 = epoch_args(e + 1, [2; 32], 1, a0.hash, SettleAmounts::default());
+    env.settle(a1).unwrap();
+
+    let back = cot_core::ReanchorArgs { epoch: e, root: a0.root, leaf_count: 1, hash: a0.hash };
+    expect_err(env.reanchor(&admin, back), "ReanchorEpochBackwards");
+
+    let same = cot_core::ReanchorArgs { epoch: e + 1, root: a1.root, leaf_count: 1, hash: a1.hash };
+    env.reanchor(&admin, same).unwrap();
+    let later = epoch_args(e + 2, LEDGER_GENESIS, 0, a1.hash, SettleAmounts::default());
+    let forward = cot_core::ReanchorArgs { epoch: e + 2, root: LEDGER_GENESIS, leaf_count: 0, hash: later.hash };
+    env.reanchor(&admin, forward).unwrap();
+    let back = cot_core::ReanchorArgs { epoch: e + 1, ..same };
+    expect_err(env.reanchor(&admin, back), "ReanchorEpochBackwards");
+    let head: LedgerHead = read(&env.svm, &env.ledger_head());
+    assert_eq!((head.last_epoch, head.last_hash), (e + 2, later.hash));
 }
 
 

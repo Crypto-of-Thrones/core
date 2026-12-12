@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor } from '../../web/js/ledgerverify.js';
+import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor, priceAnchorCheck } from '../../web/js/ledgerverify.js';
 import { SERVER_URL, MAINNET, COT_PROGRAM_ID } from '../../web/js/buildprofile.js';
 import * as PROFILE from '../../web/js/buildprofile.js';
 import { replay, summary } from '../../web/js/descentsim.js';
@@ -264,12 +264,11 @@ export function usdDayReader(o, fetchFn) {
     const res = await fetchFn(o.rpc, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [rec.anchorTx, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 1 }] }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [rec.anchorTx, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 1 }] }),
     });
     const tx = (await res.json())?.result;
     if (!tx) throw new Error(`price index anchor ${rec.anchorTx} not found`);
-    const want = `cot-price-index v1 ${rec.day} ${rec.hash}`;
-    return !tx.meta?.err && (tx.meta?.logMessages || []).some((l) => typeof l === 'string' && l.includes(want));
+    return priceAnchorCheck(tx, rec).ok;
   };
   return async (day) => {
     const rec = await getJson(fetchFn, `${o.base}/realm/index/day/${day}`);

@@ -5,7 +5,7 @@ import { t } from './i18nsafe.js';
 export const LEAGUE = {
   hours: [1],
   hoursBefore: [0],
-  entry: { common: 300, uncommon: 450, rare: 600, epic: 1000, legendary: 1500, mythic: 2500 },
+  entry: { common: 0, uncommon: 0, rare: 0, epic: 0, legendary: 0, mythic: 0 },
   entryToPool: 0.8,
   poolShare: { common: 0.1, uncommon: 0.12, rare: 0.15, epic: 0.18, legendary: 0.2, mythic: 0.25 },
   bracket: { common: 48, uncommon: 36, rare: 28, epic: 20, legendary: 14, mythic: 8 },
@@ -32,6 +32,10 @@ export const RAID = {
 
 export const VIGIL_POOL_CAP = 10000;
 export const VIGIL_CAP_FROM = Date.UTC(2026, 11, 4, 12);
+export const VIGIL_FREE_FROM = Date.UTC(2026, 11, 12);
+export const fillsPool = (x, at) => (x.paid || 0) > 0 || at >= VIGIL_FREE_FROM;
+export const VIGIL_NO_BOX_FROM = Date.UTC(2026, 11, 12, 1);
+export const vigilBox = (rank, killed, at) => (!killed || at >= VIGIL_NO_BOX_FROM ? null : rank === 1 ? 'top' : rank <= 3 ? 'champion' : null);
 export const vigilRewardPool = (pool, at) => (at >= VIGIL_CAP_FROM ? Math.min(pool, VIGIL_POOL_CAP) : pool);
 
 const DAY = 86400e3;
@@ -87,7 +91,7 @@ const onWeekdays = (w) => !!w && w.start >= VIGIL_WEEKDAYS_FROM;
 const fightDay = (w, at) => !onWeekdays(w) || !!w.auto || VIGIL_FIGHT_DAYS.includes(new Date(at).getUTCDay());
 
 export const VIGIL_AUTO_DAYS = [2, 4, 6];
-export const VIGIL_AUTO_SIGNUP_MS = 3600e3;
+export const VIGIL_AUTO_SIGNUP_MS = 24 * 3600e3;
 const VIGIL_AUTO_ANCHOR = Date.UTC(2026, 11, 12);
 const VIGIL_AUTO_FIRST_BOSS = 2;
 
@@ -213,7 +217,7 @@ export function bracketSize(fightId, rarity) {
   return Math.max(3, Math.round(base * (0.75 + rng() * 0.5)));
 }
 
-export function prizePools(fightId, rewardPool, { rewardScale = 1, you = null, real = null } = {}) {
+export function prizePools(fightId, rewardPool, { rewardScale = 1, you = null, real = null, at = 0 } = {}) {
   const out = {};
   for (const r of Object.keys(RARITIES)) {
     const mine = you?.rarity === r;
@@ -221,7 +225,7 @@ export function prizePools(fightId, rewardPool, { rewardScale = 1, you = null, r
       const x = real[r] || {};
       const entrants = (x.entrants || 0) + (mine ? 1 : 0);
       const fromEntries = Math.round(((x.paid || 0) + (mine ? you.paid || 0 : 0)) * LEAGUE.entryToPool);
-      const payers = (x.payers ?? x.entrants ?? 0) + (mine && (you.paid || 0) > 0 ? 1 : 0);
+      const payers = (x.payers ?? x.entrants ?? 0) + (mine && fillsPool(you, at) ? 1 : 0);
       const fill = Math.min(1, payers / LEAGUE.bracket[r]);
       const fromReward = Math.round(rewardPool * LEAGUE.poolShare[r] * rewardScale * fill);
       out[r] = { pool: fromEntries + fromReward, entrants, price: LEAGUE.entry[r], fromEntries, fromReward };
@@ -301,7 +305,7 @@ export function fightOutcome(list, u, { n, at, boss, rewardPool }) {
     const c = (real[x.rarity] ||= { entrants: 0, paid: 0, payers: 0 });
     c.entrants += 1;
     c.paid += x.paid || 0;
-    if ((x.paid || 0) > 0) c.payers += 1;
+    if (fillsPool(x, at)) c.payers += 1;
   });
   const pools = prizePools('server', rewardPool, { rewardScale: killed ? 1 : RAID.fallback, real });
   for (const r of Object.keys(real)) {
@@ -310,7 +314,7 @@ export function fightOutcome(list, u, { n, at, boss, rewardPool }) {
     const prizes = splitPool(pools[r].pool, bracket.length);
     bracket.forEach((x, i) => {
       Object.assign(x, { rank: i + 1, of: bracket.length, prize: prizes[i] || 0, pool: pools[r].pool });
-      x.box = killed ? (i === 0 ? 'top' : i < 3 ? 'champion' : null) : null;
+      x.box = vigilBox(i + 1, killed, at);
     });
   }
   return { hp, total, killed, pools, rows };

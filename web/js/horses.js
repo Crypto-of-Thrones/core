@@ -1,4 +1,4 @@
-import { HORSES, HORSE_POWER, HORSE_MYTHIC } from './data.js';
+import { HORSES, HORSE_POWER, HORSE_MYTHIC, mythicFarmAt } from './data.js';
 import { t } from './i18nsafe.js';
 
 export const HORSE_RARITIES = Object.keys(HORSES);
@@ -22,27 +22,34 @@ export const horseArt = (rarity) => `horses/horse_${artKey(rarity)}.png`;
 
 export const horseIcon = (rarity) => `horses/horse_${artKey(rarity)}_icon.png`;
 
+export const horseFarmOf = (x, at = Date.now()) => {
+  const d = horseDef(x);
+  if (!d) return 0;
+  return d === HORSE_MYTHIC ? mythicFarmAt(at) : d.farm;
+};
+
 export function horseStatText(x) {
   const d = horseDef(x);
   if (!d) return '';
   const stats = [['atk', t('gear.stat.atk', null, 'ATK')], ['def', t('gear.stat.def', null, 'DEF')], ['spd', t('horses.stat.spd', null, 'SPD')]]
     .filter(([k]) => d[k] > 0).map(([k, l]) => `+${d[k]} ${l}`);
-  if (d.farm > 0) stats.push(`+${d.farm}% ${t('horses.stat.farm', null, 'Farm')}`);
+  const farm = horseFarmOf(x);
+  if (farm > 0) stats.push(`+${farm}% ${t('horses.stat.farm', null, 'Farm')}`);
   return stats.join(' ');
 }
 
-export function horseFarmPct(r, mercId) {
+export function horseFarmPct(r, mercId, at = Date.now()) {
   if (mercId == null || mercId === 'hero') return 0;
-  const d = horseDef(mountOf(r, mercId));
-  return d?.farm > 0 ? d.farm : 0;
+  const p = horseFarmOf(mountOf(r, mercId), at);
+  return p > 0 ? p : 0;
 }
 
-export const horseFarmMult = (r, mercId) => 1 + horseFarmPct(r, mercId) / 100;
+export const horseFarmMult = (r, mercId, at = Date.now()) => 1 + horseFarmPct(r, mercId, at) / 100;
 
-export function horseFarmMap(r) {
+export function horseFarmMap(r, at = Date.now()) {
   const out = {};
   for (const mid of Object.keys(r?.mercs || {})) {
-    const p = horseFarmPct(r, mid);
+    const p = horseFarmPct(r, mid, at);
     if (p > 0) out[mid] = p;
   }
   return out;
@@ -102,7 +109,7 @@ export function normalizeHorses(r) {
   const ridden = new Set();
   if (seen.has(r.hero)) { out.hero = r.hero; ridden.add(r.hero); }
   for (const [mid, hid] of Object.entries(r.mercs && typeof r.mercs === 'object' ? r.mercs : {})) {
-    if (!/^[A-Za-z0-9_:-]{1,64}$/.test(mid) || !seen.has(hid) || ridden.has(hid)) continue;
+    if (!isMercKey(mid) || !seen.has(hid) || ridden.has(hid)) continue;
     out.mercs[mid] = hid;
     ridden.add(hid);
   }
@@ -147,6 +154,9 @@ export const foalSex = (u) => (u < 0.5 ? 'm' : 'f');
 
 export const inStable = (r, horseId) => !!r?.stable?.some((p) => p.a === horseId || p.b === horseId);
 
+export const isMercKey = (x) => typeof x === 'string' && /^[A-Za-z0-9_:-]{1,64}$/.test(x)
+  && x !== '__proto__' && x !== 'constructor' && x !== 'prototype';
+
 export function riderOf(r, horseId) {
   if (!r || !horseId) return null;
   if (r.hero === horseId) return 'hero';
@@ -155,15 +165,16 @@ export function riderOf(r, horseId) {
 }
 
 export function mountOf(r, mercId = null) {
-  const hid = mercId == null || mercId === 'hero' ? r?.hero : r?.mercs?.[mercId];
+  const hid = mercId == null || mercId === 'hero' ? r?.hero : isMercKey(mercId) ? r?.mercs?.[mercId] : null;
   return (hid && r.items.find((x) => x.id === hid)) || null;
 }
 
 export function mountHorse(r, horseId, mercId = null, now = Date.now()) {
+  const toHero = mercId == null || mercId === 'hero';
+  if (!toHero && !isMercKey(mercId)) return null;
   const x = r?.items?.find((y) => y.id === horseId);
   if (!x || inStable(r, horseId)) return null;
   if (growing(x, now)) return null;
-  const toHero = mercId == null || mercId === 'hero';
   const cur = r.items.find((y) => y.id === r.hero && y.id !== x.id);
   if (toHero ? cur && raidScore(cur) > raidScore(x) : r.hero === x.id) coolHeroHorse(r, now);
   dismountHorse(r, horseId);

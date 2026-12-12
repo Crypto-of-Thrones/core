@@ -45,13 +45,55 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 use anchor_lang::prelude::*;
 
 use crate::constants::*;
 use crate::errors::CotError;
-use crate::events::NonceCancelled;
+use crate::events::{NonceCancelled, PlayerRegistered};
 use crate::state::{Config, PlayerState};
-use crate::voucher::{build_message, verify_voucher_signature, ClaimVoucher};
+use crate::voucher::{verify_voucher, ClaimVoucher};
 
 #[derive(Accounts)]
 pub struct CancelNonce<'info> {
@@ -92,15 +134,28 @@ pub struct CancelNonce<'info> {
 pub fn cancel_nonce_handler(ctx: Context<CancelNonce>, voucher: ClaimVoucher) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let v = voucher;
-    require!(now > v.expiry, CotError::VoucherNotExpired);
+
+
+
+
+
+    let cancellable_after = v
+        .expiry
+        .checked_add(ctx.accounts.config.voucher_max_ttl_secs)
+        .ok_or(CotError::MathOverflow)?;
+    require!(now > cancellable_after, CotError::VoucherNotExpired);
+
+
+
 
 
     let wallet = ctx.accounts.wallet.key();
-    let message = build_message(ctx.program_id, &wallet, &v);
-    verify_voucher_signature(
+    verify_voucher(
         &ctx.accounts.instructions_sysvar.to_account_info(),
         &ctx.accounts.config.voucher_signer,
-        &message,
+        ctx.program_id,
+        &wallet,
+        &v,
     )?;
 
     let ps = &mut ctx.accounts.player_state;
@@ -109,6 +164,10 @@ pub fn cancel_nonce_handler(ctx: Context<CancelNonce>, voucher: ClaimVoucher) ->
         ps.bump = ctx.bumps.player_state;
         ps.owner = wallet;
         ps.created_ts = now;
+
+
+
+        emit!(PlayerRegistered { player: wallet, ts: now });
     }
     require!(v.nonce > ps.last_nonce, CotError::NonceNotIncreasing);
     ps.last_nonce = v.nonce;

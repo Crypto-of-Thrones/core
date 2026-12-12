@@ -153,11 +153,13 @@ export function collectBlock(r, taskId, now) {
 
 export function closeTask(r, taskId) {
   const i = r.tasks.findIndex((y) => y.id === taskId);
+  if (i < 0) return undefined;
   return r.tasks.splice(i, 1)[0];
 }
 
 export function harvestTask(r, taskId) {
   const x = closeTask(r, taskId);
+  if (!x) return null;
   if (x.site === 'field') r.barn.crops[x.item] = (r.barn.crops[x.item] || 0) + x.n;
   else r.barn.wood += x.n;
   return { task: x.id, site: x.site, item: x.item, n: x.n };
@@ -199,6 +201,7 @@ export function stowFish(r, fish, now) {
 
 export function landFish(r, taskId, fish, now) {
   const x = closeTask(r, taskId);
+  if (!x) return null;
   stowFish(r, fish, now);
   return { task: x.id, n: x.n, fish };
 }
@@ -242,7 +245,11 @@ export function dismissBlock(r, id) {
   return taskOf(r, id) ? 'busy' : '';
 }
 
-export const dismissHero = (r, id) => r.workers.splice(r.workers.findIndex((w) => w.id === id), 1)[0];
+export function dismissHero(r, id) {
+  const i = r.workers.findIndex((w) => w.id === id);
+  if (i < 0) return undefined;
+  return r.workers.splice(i, 1)[0];
+}
 
 export function syncCrew(r, heroes) {
   const by = new Map((Array.isArray(heroes) ? heroes : []).filter((h) => crewRarity(h) && !h.trial).map((h) => [h.id, h]));
@@ -350,7 +357,9 @@ export function serveBlock(r, jobId, now) {
 }
 
 export function serveJob(r, jobId) {
-  const j = r.jobs.splice(r.jobs.findIndex((x) => x.id === jobId), 1)[0];
+  const i = r.jobs.findIndex((x) => x.id === jobId);
+  if (i < 0) return null;
+  const j = r.jobs.splice(i, 1)[0];
   const n = j.n * HOMESTEAD.recipes[j.recipe].out;
   r.barn.goods[j.recipe] = (r.barn.goods[j.recipe] || 0) + n;
   return { job: j.id, recipe: j.recipe, n };

@@ -143,6 +143,7 @@ pub struct InitLedgerHead<'info> {
 }
 
 pub fn init_ledger_head_handler(ctx: Context<InitLedgerHead>, caps: SettleAmounts) -> Result<()> {
+    require!(caps.all_at_most(MAX_SETTLE_CAP), CotError::SettleCapAboveMax);
     let now = Clock::get()?.unix_timestamp;
     let hour = u64::try_from(now / LEDGER_EPOCH_SECS).map_err(|_| error!(CotError::MathOverflow))?;
     let head = &mut ctx.accounts.ledger_head;
@@ -182,8 +183,26 @@ pub struct SetSettleCaps<'info> {
     pub ledger_head: Box<Account<'info, LedgerHead>>,
 }
 
+
+
+
+
+
+
+
+
+
+
+
+
 pub fn set_settle_caps_handler(ctx: Context<SetSettleCaps>, caps: SettleAmounts) -> Result<()> {
-    ctx.accounts.ledger_head.caps = caps;
+    require!(caps.all_at_most(MAX_SETTLE_CAP), CotError::SettleCapAboveMax);
+    let now = Clock::get()?.unix_timestamp;
+    let head = &mut ctx.accounts.ledger_head;
+    let elapsed = now.saturating_sub(head.last_settled_ts);
+    head.window_used = head.window_used.drained(&head.caps, elapsed).capped(&caps);
+    head.last_settled_ts = now;
+    head.caps = caps;
     emit!(SettleCapsUpdated {
         admin: ctx.accounts.admin.key(),
         caps,
@@ -238,6 +257,14 @@ pub struct ReanchorLedgerHead<'info> {
 
 
 
+
+
+
+
+
+
+
+
 pub fn reanchor_ledger_head_handler(ctx: Context<ReanchorLedgerHead>, args: ReanchorArgs) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let epoch_end = i64::try_from(args.epoch)
@@ -248,6 +275,10 @@ pub fn reanchor_ledger_head_handler(ctx: Context<ReanchorLedgerHead>, args: Rean
     require!(epoch_end <= now, CotError::EpochNotEnded);
 
     let head = &mut ctx.accounts.ledger_head;
+    require!(
+        head.epochs_settled == 0 || args.epoch >= head.last_epoch,
+        CotError::ReanchorEpochBackwards
+    );
     let (previous_epochs_settled, previous_epoch, previous_hash) =
         (head.epochs_settled, head.last_epoch, head.last_hash);
     head.version = LEDGER_HEAD_VERSION;
@@ -366,6 +397,16 @@ pub fn settle_epoch_handler(ctx: Context<SettleEpoch>, args: SettleEpochArgs) ->
     require!(epoch_end <= now, CotError::EpochNotEnded);
 
 
+
+
+
+
+
+
+
+
+
+
     let head = &ctx.accounts.ledger_head;
     let (prev, skipped) = expected_prev_hash(head, args.epoch)?;
     require!(args.prev_hash == prev, CotError::PrevHashMismatch);
@@ -440,7 +481,10 @@ pub fn settle_epoch_handler(ctx: Context<SettleEpoch>, args: SettleEpochArgs) ->
         bump,
         a.burn,
     )?;
-    token_ops::transfer_from_vault(
+
+
+
+    token_ops::transfer_to_treasury(
         &acc.token_program,
         &acc.rewards_vault,
         &acc.treasury,
@@ -448,6 +492,7 @@ pub fn settle_epoch_handler(ctx: Context<SettleEpoch>, args: SettleEpochArgs) ->
         &acc.vault_authority,
         bump,
         a.to_treasury,
+        ctx.remaining_accounts,
     )?;
     token_ops::transfer_from_vault(
         &acc.token_program,
@@ -554,6 +599,32 @@ mod tests {
         assert!(used.window_fits(&SettleAmounts::default(), &low));
         let max = SettleAmounts { burn: u64::MAX, ..Default::default() };
         assert!(!max.window_fits(&SettleAmounts { burn: 1, ..Default::default() }, &max));
+    }
+
+
+
+
+    #[test]
+    fn caps_change_checkpoints_the_window() {
+        let old = SettleAmounts { burn: 100, ..Default::default() };
+        let new = SettleAmounts { burn: 1_000, ..Default::default() };
+        let used = SettleAmounts { burn: 100, ..Default::default() };
+
+        let w = used.drained(&old, SETTLE_WINDOW_SECS / 2).capped(&new);
+        assert_eq!(w.burn, 50);
+        assert!(w.window_fits(&SettleAmounts { burn: 950, ..Default::default() }, &new));
+        assert!(!w.window_fits(&SettleAmounts { burn: 951, ..Default::default() }, &new));
+
+        assert!(used.drained(&new, SETTLE_WINDOW_SECS / 2).window_fits(&new, &new));
+
+
+        let big = SettleAmounts { burn: 3_600, to_events: 7, ..Default::default() };
+        let low = SettleAmounts { burn: 100, to_events: 10, ..Default::default() };
+        assert_eq!(big.capped(&low), SettleAmounts { burn: 100, to_events: 7, ..Default::default() });
+        assert_eq!(big.capped(&low).drained(&low, SETTLE_WINDOW_SECS - 1).burn, 1);
+
+        assert!(new.all_at_most(1_000));
+        assert!(!new.all_at_most(999));
     }
 
 

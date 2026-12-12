@@ -9,7 +9,7 @@ import { spreadOf, LIVE_FLOOR, HUNT_MULT } from '../web/js/huntsim.js';
 import { auditEntryHash, GENESIS } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
 import { REALM_LIVE } from '../web/js/realmlive.js';
-import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM, MINT_NO_E_UNTIL, HOLD_FARM, holdStartOf, holdFarmAt } from '../web/js/huntengine.js';
+import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM, MINT_NO_E_UNTIL, MINT_NO_E_AGAIN_FROM, HOLD_FARM, holdStartOf, holdFarmAt } from '../web/js/huntengine.js';
 import { HUNGER_SLOW_FROM, SQUIRE_FEED_FROM, SQUIRE_DISHES, squirePantry, squireServe } from '../web/js/homestead.js';
 import { replayInput } from './replay-hunt.mjs';
 
@@ -114,6 +114,7 @@ await test('CRY-866 castleRarity: recorded on every new leg, replays the same wa
 await test('CRY-1099 mintNoE: from MINT_NO_E_FROM a Mint 2,000 tier mercenary farms without E, the old tier keeps it', () => {
   const T1 = MINT_NO_E_FROM;
   const fed = (x) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: T1 + 2 * HOUR })) });
+  const fed2 = (x, t) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: t + 2 * HOUR })) });
   const opts = { live: false, ...RULES, oilUntil: 0, lots: [], realm: { emission: 0.5, index: 1 } };
   const rec = fed(legInput(roster(), T1, T1 + HOUR, opts));
   assert.equal(rec.mintNoE, true, 'recorded from the cut');
@@ -133,10 +134,26 @@ await test('CRY-1099 mintNoE: from MINT_NO_E_FROM a Mint 2,000 tier mercenary fa
   assert.equal(legInput(roster(), U - HOUR, U, opts).mintNoE, true, 'still recorded just before the early end');
   assert.equal(legInput(roster(), U, U + HOUR, opts).mintNoE, undefined, 'never from the early end on');
   assert.equal(checkHour(hourOf({ ...rec, from: U, to: U + HOUR }), PVP.share).why, 'mintNoE', 'refused from the early end on');
+  const A = MINT_NO_E_AGAIN_FROM;
+  assert.ok(U < A && A < MINT_TIER.convertAt);
+  assert.equal(legInput(roster(), A - HOUR, A, opts).mintNoE, undefined, 'never between the early end and the new window');
+  assert.equal(checkHour(hourOf({ ...rec, from: A - HOUR, to: A }), PVP.share).why, 'mintNoE', 'refused between the windows');
+  const recA = fed2(legInput(roster(), A, A + HOUR, opts), A);
+  assert.equal(recA.mintNoE, true, 'recorded again from the new window');
+  assert.notEqual(checkHour(hourOf(recA), PVP.share).why, 'mintNoE');
+  assert.equal(gross(recA), gross(old(recA)), 'the old tier keeps E in the new window');
+  const ratioA = gross(mint(recA)) / gross(old(mint(recA)));
+  assert.ok(Math.abs(ratioA - 2) < 0.02, `the Mint 2,000 tier pays 1 / E more in the new window (ratio ${ratioA})`);
   const C = MINT_TIER.convertAt;
-  assert.equal(legInput(roster(), C - HOUR, C, opts).mintNoE, undefined, 'CRY-912: no longer recorded just before the conversion');
-  assert.equal(legInput(roster(), C, C + HOUR, opts).mintNoE, undefined, 'never from the conversion on');
-  assert.equal(checkHour(hourOf({ ...rec, from: C, to: C + HOUR }), PVP.share).why, 'mintNoE', 'refused from the conversion on');
+  assert.equal(legInput(roster(), C - HOUR, C, opts).mintNoE, true, 'CRY-1270: recorded just before the conversion');
+  const recC = fed2(legInput(roster(), C, C + HOUR, opts), C);
+  assert.equal(recC.mintNoE, true, 'recorded from the conversion on');
+  assert.ok(recC.heroes.every((h) => (h.trial ? h.mint === undefined : h.mint === 2)), 'every paid mercenary is the Mint 2,000 tier from the conversion, the Recruit never');
+  assert.notEqual(checkHour(hourOf(recC), PVP.share).why, 'mintNoE', 'accepted from the conversion on');
+  const ratioC = gross(recC) / gross(old(recC));
+  assert.ok(Math.abs(ratioC - 2) < 0.02, `every mercenary pays 1 / E more after the conversion (ratio ${ratioC})`);
+  const Y = C + 365 * 24 * HOUR;
+  assert.equal(legInput(roster(), Y, Y + HOUR, opts).mintNoE, true, 'still recorded a year later (no end)');
 });
 
 await test('CRY-912 item 7 holdFarm: 7 days without a withdrawal farms 10% more, from HOLD_FARM.from only', () => {

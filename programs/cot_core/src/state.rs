@@ -356,6 +356,27 @@ impl SettleAmounts {
 
 
 
+
+    pub fn capped(&self, caps: &SettleAmounts) -> SettleAmounts {
+        self.zip(caps, u64::min)
+    }
+
+
+
+    pub fn all_at_most(&self, max: u64) -> bool {
+        self.within(&SettleAmounts {
+            burn: max,
+            to_treasury: max,
+            to_referral: max,
+            to_events: max,
+            from_events: max,
+            from_referral: max,
+        })
+    }
+
+
+
+
     pub fn window_fits(&self, amounts: &SettleAmounts, caps: &SettleAmounts) -> bool {
         let fits = |used: u64, amount: u64, cap: u64| {
             amount == 0 || used.checked_add(amount).is_some_and(|v| v <= cap)
@@ -402,12 +423,22 @@ pub struct LedgerHead {
 
     pub last_hash: [u8; 32],
 
+
+
+
+
+
+
+
     pub last_settled_ts: i64,
 
 
     pub caps: SettleAmounts,
 
     pub totals: SettleAmounts,
+
+
+
 
 
 

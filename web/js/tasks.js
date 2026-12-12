@@ -54,20 +54,24 @@ export const CHEST = {
   xp: 120,
   items: [
     { kind: 'ticket', n: 1, launch: 'lottery', label: t('tasks.chest.ticket', null, 'Lottery ticket'), icon: 'crown' },
-    { kind: 'joust', n: 1, launch: 'joust', label: t('tasks.chest.joust', null, 'Free Joust entry'), icon: 'shield' },
+    { kind: 'potion', n: 8, label: t('claims.item.potion', { count: 8 }, '8 Repair potions'), icon: 'heart' },
   ],
 };
 
-const CHEST_V1 = [...CHEST.items, { kind: 'level', n: 1, label: t('tasks.chest.level', null, 'Level scroll'), icon: 'scroll' }];
+const CHEST_JOUST = { kind: 'joust', n: 1, launch: 'joust', label: t('tasks.chest.joust', null, 'Free Joust entry'), icon: 'shield' };
+
+const CHEST_V2 = [CHEST.items[0], CHEST_JOUST];
+
+const CHEST_V1 = [...CHEST_V2, { kind: 'level', n: 1, label: t('tasks.chest.level', null, 'Level scroll'), icon: 'scroll' }];
 
 export const CHEST_STANDIN = 'level';
 
-export const CHEST_PICK = 2;
+export const CHEST_PICK = 3;
 
-export const chestItemOf = (kind) => CHEST_V1.find((x) => x.kind === kind) || null;
+export const chestItemOf = (kind) => [...CHEST.items, ...CHEST_V1].find((x) => x.kind === kind) || null;
 
 export function chestPick(u, day, plan = null, rule = 1) {
-  const list = rule >= 2 ? CHEST.items : CHEST_V1;
+  const list = rule >= 3 ? CHEST.items : rule === 2 ? CHEST_V2 : CHEST_V1;
   const it = list[Math.min(list.length - 1, Math.floor(u * list.length))];
   if (rule >= 2) return it;
   return taskLaunched(it, day, plan) ? it : CHEST_V1.find((x) => x.kind === CHEST_STANDIN);

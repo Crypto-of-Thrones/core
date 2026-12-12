@@ -2630,6 +2630,26 @@
       "code": 6065,
       "name": "EscrowShort",
       "msg": "Auction escrow holds less than its rent, highest bid and stranded refunds"
+    },
+    {
+      "code": 6066,
+      "name": "SettleCapAboveMax",
+      "msg": "A settlement cap is above the hard ceiling MAX_SETTLE_CAP"
+    },
+    {
+      "code": 6067,
+      "name": "ReanchorEpochBackwards",
+      "msg": "Re-anchor would move the ledger head back to an earlier epoch"
+    },
+    {
+      "code": 6068,
+      "name": "InvalidLotCount",
+      "msg": "Voucher lot count must be between 1 and MAX_CLAIM_LOTS"
+    },
+    {
+      "code": 6069,
+      "name": "TreasuryMemoProgramMissing",
+      "msg": "Treasury requires a memo and the SPL Memo program was not passed"
     }
   ],
   "types": [

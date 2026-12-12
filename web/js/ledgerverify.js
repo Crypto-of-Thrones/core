@@ -25,8 +25,9 @@ import { CUP, CUP_POOL, cupPoolWeek, cupPoolPay, cupRun, cupPay, cupDivision, cu
 import { BET, betPayout, openAt as betOpenAt, closeAt as betCloseAt, betRaceId, betResult, betRound, betSeal, laneOk as betLaneOk, stakeOk as betStakeOk } from './horsebet.js';
 import { TRAINING } from './data.js';
 import { WORKYARD, YARDS, LEVEL_TARGETS, levelCost as yardLevelCost } from './workyard.js';
-import { WHEEL, wedgeAt, LOGIN, FIRSTS, dropItems, WHEEL_ALL_MAX } from './claims.js';
-import { chestPick } from './tasks.js';
+import { normalizeWorkyard, hireBlock, hireWorker, collectBlock, collectYard, readyOf as yardReadyOf, levelOf as yardLevelOf, raiseLevel } from './workyard.js';
+import { WHEEL, wedgeAt, LOGIN, FIRSTS, dropItems, WHEEL_ALL_MAX, WHEEL_BEFORE_CRY1260, FIRSTS_BEFORE_CRY1260 } from './claims.js';
+import { chestPick, CHEST_PICK } from './tasks.js';
 import { taxOf } from './marketrules.js';
 export { MARKET_TAX10_FROM } from './marketrules.js';
 export { MARKET_TAX20_FROM } from './marketrules.js';
@@ -177,7 +178,9 @@ const PRE_PRICE_FACTOR_BALANCES = new Set([
 
 function duelWinCap(ctx) {
   const e = ctx?.act || ctx?.entry;
-  const base = duelBeforeFreeCut(e) ? DUEL_PAID_BASE : DUEL_BASE;
+  const join = e ? joustCharge(e, ctx?.entries) : null;
+  const paid = join && join !== e ? duelBeforeFreeCut(join) : Number.isFinite(e?.ts) && e.ts < DUEL_FREE_FROM + DUEL_QUEUE.timeoutMs;
+  const base = paid ? DUEL_PAID_BASE : DUEL_BASE;
   const now = milli(2 * spendBase(base.entry) - spendBase(base.pool));
   return eraIn(ctx, e) === 'new' ? now : Math.max(now, milli(base.win));
 }
@@ -231,6 +234,8 @@ export { WB_FIGHT2_FROM } from './worldboss.js';
 export const BOSS_HP_WINDOW_MAX = 7 * 24 * 3600e3;
 export const WORLD_BOSS_ENTRY_PRE1011_UNTIL = Date.UTC(2026, 11, 2, 23, 0);
 const WORLD_BOSS_ENTRY_PRE1011 = 25000;
+export const WORLD_BOSS_ENTRY_PRE1253_UNTIL = Date.UTC(2026, 11, 12, 0, 0);
+const WORLD_BOSS_ENTRY_PRE1253 = 2500;
 export const BIND_SLACK_MS = 60e3;
 export const TIMED_AT = Object.freeze({ hunt: 'to', dungeonSend: 'end', voyageSend: 'end', horseBreed: 'end' });
 export const JOUST_WIN_FROM = Date.UTC(2026, 10, 15);
@@ -813,10 +818,11 @@ export const RULES = {
   },
   wheel: {
     count: (a, r) => 4 * wheelShare(r).of,
-    check: (u, a, r) => {
+    check: (u, a, r, extra, draw, ctx) => {
       const { i } = wheelShare(r);
       const s = u.slice(4 * i, 4 * i + 4);
-      if (wedgeAt(s[0]) !== r.wedge || json(WHEEL[r.wedge].items) !== json(r.items)) return false;
+      const old = beforeJoustCut(ctx?.act?.ts ?? ctx?.entry?.ts) && WHEEL_BEFORE_CRY1260[r.wedge];
+      if (wedgeAt(s[0]) !== r.wedge || (json(WHEEL[r.wedge].items) !== json(r.items) && !(old && json(old) === json(r.items)))) return false;
       const rolls = r.items.some((it) => it.kind === 'summon' || it.kind === 'herobox');
       const filled = (v) => v != null && !(Array.isArray(v) && !v.length);
       if (!rolls && (filled(r.heroes) || filled(r.hero))) return false;
@@ -829,7 +835,8 @@ export const RULES = {
   },
   dailyChest: {
     count: () => 1,
-    check: (u, a, r, extra, draw, ctx) => !(ctx?.act && chestDayTwin(ctx.act, ctx.entries || [])) && chestPick(u[0], a.day, a.plan ?? null, a.pick ?? 1).kind === r.chest,
+    check: (u, a, r, extra, draw, ctx) => !(ctx?.act && chestDayTwin(ctx.act, ctx.entries || [])) && chestPick(u[0], a.day, a.plan ?? null, a.pick ?? 1).kind === r.chest
+      && ((a.pick ?? 1) >= CHEST_PICK || beforeJoustCut(ctx?.act?.ts ?? ctx?.entry?.ts)),
   },
   offer: {
     count: (a) => 3 * heroTotal(a.rolls),
@@ -888,7 +895,7 @@ export const RULES = {
     count: () => LOTTERY.winners,
     async check(u, a, r, extra, draw, ctx) {
       if (!extra || !Array.isArray(extra.entries)) return null;
-      const list = sealedEntries(extra.entries.map((x) => ({ name: x.acct, tickets: x.tickets, banned: x.banned === true })));
+      const list = sealedEntries(extra.entries.map((x) => ({ name: x.acct, tickets: x.tickets, banned: x.banned === true, noBuy: x.noBuy === true })));
       const seal = toHex(await sha256(utf8(json({ v: 1, day: r.day, round: draw.round, chain: draw.chain, entries: list }))));
       if (seal !== r.seal) return false;
       if (!Number.isSafeInteger(r.total) || r.total < 0 || (extra.total !== undefined && extra.total !== r.total)) return false;
@@ -1077,7 +1084,7 @@ export const RULES = {
       });
     },
   },
-  passLevel: { count: (a) => passDrawCount(a.items), check: (u, a, r) => (passItemsOk(a) ? replayRewards(u, a.items, r) : false), after: (u, a, r) => rewardsAfter(u, a.items, r) },
+  passLevel: { count: (a) => passDrawCount(a.items), check: (u, a, r, extra, draw, ctx) => (passItemsOk(a, ctx?.act?.ts ?? ctx?.entry?.ts) ? replayRewards(u, a.items, r) : false), after: (u, a, r) => rewardsAfter(u, a.items, r) },
   arkBuy: { count: (a) => passDrawCount(a.items), check: (u, a, r, extra, draw, ctx) => kitReplay('arkBuy', u, a, r, ctx), after: (u, a, r) => rewardsAfter(u, a.items, r) },
   arkOpen: { count: (a) => passDrawCount(a.items), check: (u, a, r, extra, draw, ctx) => kitReplay('arkOpen', u, a, r, ctx), after: (u, a, r) => rewardsAfter(u, a.items, r) },
   wlPromo: { count: (a) => passDrawCount(a.items), check: (u, a, r, extra, draw, ctx) => kitReplay('wlPromo', u, a, r, ctx), after: (u, a, r) => rewardsAfter(u, a.items, r) },
@@ -1159,7 +1166,8 @@ export const RULES = {
           if (!(await verifyRound({ round: b.round, randomness: b.randomness, signature: b.signature }, ctx.info))) return false;
         }
       }
-      const oldEntry = ev.start < WORLD_BOSS_ENTRY_PRE1011_UNTIL ? roundCot(spendBase(WORLD_BOSS_ENTRY_PRE1011)) : null;
+      const oldEntry = ev.start < WORLD_BOSS_ENTRY_PRE1011_UNTIL ? roundCot(spendBase(WORLD_BOSS_ENTRY_PRE1011))
+        : ev.start < WORLD_BOSS_ENTRY_PRE1253_UNTIL ? roundCot(spendBase(WORLD_BOSS_ENTRY_PRE1253)) : null;
       const joins = oldEntry == null ? book.joins : book.joins.map((j) => (j.entry == null ? { ...j, entry: oldEntry } : j));
       const f = createFight(w, [], ev.maxHp, { book: { ...book, joins, seeds: ev.seeds } }).advance(ev.seeds.length).close();
       const res = fightResult(w, f, ev.fund);
@@ -1505,18 +1513,20 @@ export function boxPityOk(rev, r, entries) {
   return null;
 }
 
-export function passItemsOk(a) {
+export function passItemsOk(a, ts) {
   if (Array.isArray(a?.claims) && new Set(a.claims.map(json)).size !== a.claims.length) return false;
   const claims = Array.isArray(a?.claims) ? a.claims.map((c) => (Array.isArray(c) ? [c[1], c[2], c[0]] : [])) : [[a?.level, a?.track, a?.season ?? 1]];
+  const old = beforeJoustCut(ts);
   const want = [];
   for (const [level, track, season] of claims) {
     const items = Number.isSafeInteger(level) && Number.isSafeInteger(season) && season >= 1 && (track === 'free' || track === 'paid') ? rewardOf(level, track, season) : null;
     if (!items) return false;
-    want.push(...items);
+    const was = old && season === 1 && track === 'paid' ? PASS_S1_BEFORE_CRY1260[level] : null;
+    want.push(...items.map((w, j) => ({ w, was: was && was.length === items.length ? was[j] : null })));
   }
   const got = a?.items;
   if (!Array.isArray(got) || got.length !== want.length) return false;
-  return want.every((w, i) => json(got[i]) === json(w)
+  return want.every(({ w, was }, i) => json(got[i]) === json(w) || (was && json(got[i]) === json(was))
     || (w.kind === 'boat' && json(got[i]) === json({ kind: 'chest', n: (w.n || 1) * (EXPEDITION.boats[w.tier]?.price || 0) })));
 }
 
@@ -1839,6 +1849,12 @@ const JOUST_ENTRY_PRE911 = 50;
 
 export const DUEL_SPLIT_PRE957_UNTIL = Date.UTC(2026, 11, 1, 12, 0);
 
+export const JOUST_VOUCHER_CUT = Date.UTC(2026, 11, 13, 0, 0);
+
+const beforeJoustCut = (ts) => !(Number.isFinite(ts) && ts >= JOUST_VOUCHER_CUT);
+
+const PASS_S1_BEFORE_CRY1260 = Object.freeze({ 4: [{ kind: 'joust', n: 30 }], 16: [{ kind: 'joust', n: 40 }] });
+
 export const RAID_PRICE_FROM = Date.UTC(2026, 11, 2, 12, 0);
 
 export const GEAR_UPGRADE_FROM = Date.UTC(2026, 11, 3, 20, 0);
@@ -2059,6 +2075,48 @@ function workyardRefsOk(a) {
   return false;
 }
 
+function workyardStepOk(r, a, ts) {
+  if (!workyardRefsOk(a)) return false;
+  if (a.do === 'hire') {
+    if (hireBlock(r, a.yard) || a.from !== r.yards[a.yard].workers) return false;
+    hireWorker(r, a.yard, ts);
+    return true;
+  }
+  if (a.do === 'collect') {
+    if (collectBlock(r, a.yard, ts) || a.n !== yardReadyOf(r.yards[a.yard], ts)) return false;
+    collectYard(r, a.yard, ts);
+    return true;
+  }
+  if (a.from !== yardLevelOf(r, a.target)) return false;
+  raiseLevel(r, a.target, ts);
+  return true;
+}
+
+export function workyardHistoryOk(act, entries) {
+  if (!act || !Number.isSafeInteger(act.seq) || !Array.isArray(entries)) return null;
+  const span = [];
+  let next = act.seq;
+  let reached = act.seq === 1;
+  for (const x of entries.filter((y) => y.seq < act.seq).sort((p, q) => q.seq - p.seq)) {
+    if (x.seq !== next - 1) return null;
+    next = x.seq;
+    if (x.kind === 'account_reset') { reached = true; break; }
+    span.push(x);
+    if (x.seq === 1) { reached = true; break; }
+  }
+  if (!reached) return null;
+  let r = null;
+  for (const x of [...span.reverse(), act]) {
+    if (x.kind !== 'workyard') continue;
+    if (hiddenRow(x) || maskedRow(x) || showsMaskText(dataOf(x))) return null;
+    const d = dataOf(x);
+    if (d.stage !== 'act') continue;
+    r ||= normalizeWorkyard(null, x.ts);
+    if (!workyardStepOk(r, d.refs || {}, x.ts)) return x === act ? false : null;
+  }
+  return true;
+}
+
 const heroStakeQuoteOk = (q, usd) => !!q && q.usd === usd && q.usdPerCot > 0 && Number.isFinite(q.usdPerCot) && q.cot === Math.ceil(q.usd / q.usdPerCot);
 
 const HERO_REROLL_USD = Object.freeze([HERO_REROLL.usd, ...HERO_REROLL.pastUsd]);
@@ -2219,7 +2277,8 @@ const PRICES = {
   horseBet: (a, d, act) => (d.from !== 'war' && Number.isSafeInteger(a.day)
     && !(Number.isFinite(act?.ts) && (act.ts < HORSE_BET_FROM || act.ts < betWindowOpen(a.day, act.ts) || act.ts >= betCloseAt(a.day)))
     && betStakeOk(a.amount) && betLaneOk(a.lane) && Number.isSafeInteger(a.day) ? milli(a.amount) : NaN),
-  lottery: (a, d) => (a.held === true ? 0 : d.from !== 'war' && Number.isSafeInteger(a.n) && a.n >= 1 && a.n <= LOTTERY.maxTickets ? milli(a.n * priced(LOTTERY.price, d)) : NaN),
+  lottery: (a, d) => (!(Number.isSafeInteger(a.n) && a.n >= 1 && a.n <= LOTTERY.maxTickets) ? NaN
+    : a.held === true ? 0 : d.from !== 'war' ? milli(a.n * priced(LOTTERY.price, d)) : NaN),
   cupWeek: (a, d, act) => (d.from !== 'war' && cupWeekOk(a.week)
     && !(Number.isFinite(act?.ts) && (act.ts < CUP_WEEK_FROM || act.ts < cupOpenAt(a.week) || act.ts >= cupCloseAt(a.week)))
     ? (a.free === true
@@ -2767,7 +2826,8 @@ export const STATIC_RULES = {
     check: (r, d, x, entries) => {
       if (!itemsPaid(r.items, d)) return false;
       const f = FIRSTS.find((y) => y.id === r.first);
-      if (!f || json(f.items) !== json(r.items)) return false;
+      const old = beforeJoustCut(x?.ts) && FIRSTS_BEFORE_CRY1260[r.first];
+      if (!f || (json(f.items) !== json(r.items) && !(old && json(old) === json(r.items)))) return false;
       if (!x || !entries) return true;
       const { span, whole } = sinceWipe(entries, x.seq);
       const firsts = span.filter((y) => y.kind === 'first');
@@ -3820,24 +3880,64 @@ function bossJoinsOk(ctx, ev) {
   return unsure ? null : true;
 }
 
-function lotteryTicketsOk(rev, r, entries) {
+export const LOTTERY_GRANT_KINDS = new Set(['achievement', 'auctionMint', 'login', 'crate', 'drop', 'first', 'quest', 'arkOpen',
+  'wheel', 'pvpArk', 'passLevel', 'trainBox', 'dailyChest']);
+
+function lotteryTicketsOn(x, day) {
+  if (hiddenRow(x)) return null;
+  if (maskedRow(x) && (x.kind === 'lottery' || LOTTERY_GRANT_KINDS.has(x.kind))) return null;
+  const d = dataOf(x);
+  const at = x.kind === 'lottery' ? (d.stage === 'act' ? d.refs : undefined) : d.refs?.lottery;
+  if (at === undefined || at === null) return { n: 0, unproven: false };
+  if (typeof at !== 'object' || !Number.isSafeInteger(at.day)) return maskedRow(x) ? null : { n: 0, unproven: false };
+  if (at.day !== day) return { n: 0, unproven: false };
+  if (Number.isSafeInteger(at.n)) return { n: at.n, unproven: at.n > 0 && maskedRow(x) };
+  return maskedRow(x) ? null : { n: NaN, unproven: false };
+}
+
+export function lotteryTicketsOk(rev, r, entries) {
   if (!rev || !Array.isArray(entries) || !Number.isSafeInteger(r.day)) return null;
   const from = r.day * 864e5 - 3600e3;
   let next = rev.seq;
   let sum = 0;
+  let unproven = false;
   let reached = false;
   for (const x of entries.filter((y) => y.seq < rev.seq).sort((a, b) => b.seq - a.seq)) {
     if (x.seq !== next - 1) return null;
     next = x.seq;
-    if (hiddenRow(x) || (x.kind === 'lottery' && maskedRow(x))) return null;
-    if (x.kind === 'lottery') {
-      const d = dataOf(x);
-      if (d.stage === 'act' && d.refs?.day === r.day) sum += Number.isSafeInteger(d.refs.n) ? d.refs.n : NaN;
-    }
+    const t = lotteryTicketsOn(x, r.day);
+    if (t === null) return null;
+    sum += t.n;
+    if (t.unproven) unproven = true;
     if (x.seq === 1 || x.ts < from) { reached = true; break; }
   }
-  if (!reached) return null;
+  if (!reached || unproven) return null;
   return sum === r.tickets;
+}
+
+export function lotteryDayOk(act, entries) {
+  const d = act ? dataOf(act) : null;
+  if (!d || act.kind !== 'lottery' || d.stage !== 'act' || !Number.isSafeInteger(d.refs?.day)) return true;
+  const day = d.refs.day;
+  const from = day * 864e5 - 3600e3;
+  const own = Number.isSafeInteger(d.refs.n) ? d.refs.n : 0;
+  const actMasked = maskedRow(act);
+  let sum = actMasked ? 0 : own;
+  let unsure = actMasked;
+  let reached = act.seq === 1 || act.ts < from;
+  let next = act.seq;
+  if (!reached) {
+    for (const x of (entries || []).filter((y) => y.seq < act.seq).sort((a, b) => b.seq - a.seq)) {
+      if (x.seq !== next - 1) break;
+      next = x.seq;
+      const t = lotteryTicketsOn(x, day);
+      if (t === null || t.unproven) unsure = true;
+      else if (Number.isSafeInteger(t.n)) sum += t.n;
+      if (x.seq === 1 || x.ts < from) { reached = true; break; }
+    }
+  }
+  if (sum > LOTTERY.maxTickets) return false;
+  return reached && !unsure ? true : null;
 }
 
 const LOTTERY_SLACK_MS = 120e3;
@@ -3998,7 +4098,17 @@ export async function verifyEntry(e, entries, opts = {}) {
       if (p === false) return bad('rule');
       if (p === null) { actProven = false; sigWhy ||= 'gear upgrade pieces not provable'; }
     }
+    if (e.kind === 'workyard') {
+      const w = workyardHistoryOk(e, entries);
+      if (w === false) return bad('rule');
+      if (w === null) { actProven = false; sigWhy ||= 'workyard history not provable'; }
+    }
     if (PIECE_CONSUMING_KINDS.has(e.kind) && fusePiecesFreeOk(e, entries) === null) { actProven = false; sigWhy ||= 'piece reuse not provable'; }
+    if (e.kind === 'lottery') {
+      const t = lotteryDayOk(e, entries);
+      if (t === false) return bad('rule');
+      if (t === null) { actProven = false; sigWhy ||= 'lottery day tickets not provable'; }
+    }
   }
   if (!masked && d.stage === 'act' && e.kind === 'horseLevel' && horseLevelOk(e, entries) === false) return bad('rule');
   if (!masked && d.stage === 'act' && (e.kind === 'heroRank' || e.kind === 'heroRankFree')) {
@@ -4398,6 +4508,24 @@ export function proofChecker(acct, getProof) {
 
 export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const MEMO_RE = /^COT-LEDGER v1 (\S+) (\d+) [0-9a-f]{64} \d+ [0-9a-f]{64}$/;
+
+export const PRICE_ANCHOR_SIGNER = 'HHg8a9sJbv5DwaxBQS5qZy26qa6ub25LLutjos4rCUPW';
+export const PRICE_ANCHOR_WINDOW_MS = 6 * 3600e3;
+export const PRICE_ANCHOR_SLACK_MS = 60e3;
+
+export function priceAnchorCheck(tx, rec) {
+  if (!tx) return { ok: false, why: 'transaction not found' };
+  if (tx.meta?.err) return { ok: false, why: 'transaction failed' };
+  const k = tx.transaction?.message?.accountKeys?.[0];
+  if ((typeof k === 'string' ? k : k?.pubkey) !== PRICE_ANCHOR_SIGNER) return { ok: false, why: 'signed by another key' };
+  const want = `cot-price-index v1 ${rec.day} ${rec.hash}`;
+  const ins = tx.transaction?.message?.instructions || [];
+  if (!ins.some((x) => x.programId === MEMO_PROGRAM_ID && x.parsed === want)) return { ok: false, why: 'no Memo instruction with the day and hash' };
+  const at = Number(tx.blockTime) * 1000;
+  if (!Number.isFinite(at) || !(rec.publishedAt > 0)) return { ok: false, why: 'no block time or publishedAt to hold the anchor to' };
+  if (at < rec.publishedAt - PRICE_ANCHOR_SLACK_MS || at > rec.publishedAt + PRICE_ANCHOR_WINDOW_MS) return { ok: false, why: 'anchored outside the anchoring window' };
+  return { ok: true, why: `anchored at ${new Date(at).toISOString()}` };
+}
 const SETTLE_DISCRIMINATOR = [148, 223, 178, 38, 201, 158, 167, 13];
 const SETTLE_WALK = 24;
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

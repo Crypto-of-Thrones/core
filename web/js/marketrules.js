@@ -1,4 +1,4 @@
-import { HEROES, CASTLES, MARKET, SQUIRE, JEWEL_SLOTS, HOMESTEAD, heroValue, heroListFloor } from './data.js';
+import { HEROES, CASTLES, MARKET, SQUIRE, JEWEL_SLOTS, GEMS, HOMESTEAD, HORSE_FUSION, heroValue, heroListFloor } from './data.js';
 import { forgeLevelOf } from './expedition.js';
 
 export const MARKET_FOODS = Object.keys(HOMESTEAD.recipes).filter((k) => HOMESTEAD.recipes[k].energy > 0);
@@ -12,6 +12,8 @@ export const resCapOf = (l) => (MARKET_RES.includes(l.res?.key) ? RES_PRICE_CAP 
 const gearFloorOf = (l) => (l.kind !== 'gear' ? 0 : JEWEL_SLOTS[l.item?.slot]
   ? (MARKET.jewelFloor[l.item?.rarity]?.[forgeLevelOf(l.item?.forge)] || 0)
   : (MARKET.gearFloor[l.item?.rarity] || 0) * 2 ** forgeLevelOf(l.item?.forge));
+
+const gemFloorOf = (l) => (l.kind !== 'gem' ? 0 : (MARKET.gemFloor[GEMS[l.gem?.key]?.tier] || 0) * (l.gem?.n || 0));
 
 export const squireFloorOf = (shop) => (Number.isFinite(shop) && shop > 0
   ? Math.ceil(Math.round(shop * MARKET.squireFloorPct * 1e6) / 1e6) : Infinity);
@@ -42,9 +44,9 @@ export function marketFee(price, now) {
 export const heroMarket = (key, level, h = null) => Math.max(heroValue(key, level, h), heroListFloor(HEROES[key].rarity, h));
 export const valueOf = (l) => (l.kind === 'food' || l.kind === 'res' ? 0 :l.kind === 'hero' ? heroMarket(l.hero.key, l.hero.level, l.hero) : l.kind === 'gear' ? MARKET.gearBase[l.item.rarity]
   : l.kind === 'squire' ? (l.shop > 0 ? l.shop : SQUIRE.base)
-  : l.kind === 'horse' ? MARKET.horseBase[l.horse.rarity]
+  : l.kind === 'horse' ? (l.horse.rarity === HORSE_FUSION.to ? HORSE_FUSION.count * MARKET.horseBase[HORSE_FUSION.from] : MARKET.horseBase[l.horse.rarity])
   : l.kind === 'gem' ? MARKET.gemBase[l.gem.key] * l.gem.n : CASTLES[l.tier].price);
-export const floorOf = (l) => (l.kind === 'hero' ? heroListFloor(HEROES[l.hero.key].rarity, l.hero) : l.kind === 'squire' ? squireFloorOf(l.shop) : gearFloorOf(l));
+export const floorOf = (l) => (l.kind === 'hero' ? heroListFloor(HEROES[l.hero.key].rarity, l.hero) : l.kind === 'squire' ? squireFloorOf(l.shop) : l.kind === 'gem' ? gemFloorOf(l) : gearFloorOf(l));
 export function priceRange(value, floor = 0) {
   const lo = Math.max(roundTo(value * MARKET.minPrice, 100), floor);
   return [lo, Math.max(lo, roundTo(value * MARKET.maxPrice, 100))];
@@ -52,10 +54,11 @@ export function priceRange(value, floor = 0) {
 export const rangeOf = (l) => (l.kind === 'food' ? [1, foodCapOf(l)]
   : l.kind === 'res' ? [1, resCapOf(l)]
   :l.kind === 'horse'
-  ? [MARKET.horseFloor, priceRange(valueOf(l))[1]]
+  ? [l.horse.rarity === HORSE_FUSION.to ? MARKET.horseFloorMythic : MARKET.horseFloor, priceRange(valueOf(l))[1]]
   : l.kind === 'hero' && FLAT_FLOOR.has(HEROES[l.hero.key].rarity) ? [floorOf(l), Math.max(floorOf(l), priceRange(valueOf(l))[1])]
   : l.kind === 'squire' ? [squireFloorOf(l.shop), Math.max(squireFloorOf(l.shop), MARKET.squireTop)]
   : gearFloorOf(l) ? [gearFloorOf(l), Math.max(gearFloorOf(l), priceRange(valueOf(l))[1])]
+  : gemFloorOf(l) ? [gemFloorOf(l), Math.max(gemFloorOf(l), priceRange(valueOf(l))[1])]
   : priceRange(valueOf(l), floorOf(l)));
 
 export const priceOk = (l, price) => {

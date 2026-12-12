@@ -98,16 +98,35 @@ pub fn update_config_handler(ctx: Context<UpdateConfig>, p: UpdateConfigParams) 
     if let Some(v) = p.epoch_claim_cap {
         config.epoch_claim_cap = v;
     }
+
+
+
+
+
+
+
+
+
+    let previous_epoch_duration = config.epoch_duration_secs;
     if let Some(v) = p.epoch_duration_secs {
-
-
         config.epoch_duration_secs = v;
-        config.current_epoch = u64::MAX;
-        config.epoch_claimed = 0;
     }
     if let Some(v) = p.claim_tax {
         config.claim_tax = v;
     }
+
+
+
+
+
+
+
+
+
+
+
+
+
     if let Some(v) = p.voucher_max_ttl_secs {
         config.voucher_max_ttl_secs = v;
     }
@@ -131,7 +150,36 @@ pub fn update_config_handler(ctx: Context<UpdateConfig>, p: UpdateConfigParams) 
     }
 
     config.validate()?;
+    if config.epoch_duration_secs != previous_epoch_duration {
+        let now = Clock::get()?.unix_timestamp;
+        rescale_epoch_usage(config, previous_epoch_duration, now)?;
+    }
     emit!(config_snapshot(config, false));
+    Ok(())
+}
+
+
+
+
+
+
+
+
+
+
+
+
+pub fn rescale_epoch_usage(config: &mut Config, previous_duration: i64, now: i64) -> Result<()> {
+    let index = |duration: i64| {
+        now.checked_div(duration)
+            .and_then(|e| u64::try_from(e).ok())
+            .ok_or(error!(CotError::MathOverflow))
+    };
+    let active = previous_duration > 0 && config.current_epoch == index(previous_duration)?;
+    if !active {
+        config.epoch_claimed = 0;
+    }
+    config.current_epoch = index(config.epoch_duration_secs)?;
     Ok(())
 }
 

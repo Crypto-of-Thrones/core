@@ -98,7 +98,7 @@ export const PASS = {
     { paid: [it('potion', 50)], free: null },
     { paid: [it('ticket', 30)], free: null },
     { paid: [it('train', 1)], free: null },
-    { paid: [it('joust', 30)], free: null },
+    { paid: [it('potion', 250)], free: null },
     { paid: [it('summon', 1)], free: null },
     { paid: [it('cosmetic', 1, { id: 'laurel' })], free: null },
     { paid: [it('chest', 10000)], free: null },
@@ -110,7 +110,7 @@ export const PASS = {
     { paid: [it('train', 1)], free: null },
     { paid: [it('cosmetic', 1, { id: 'av_goldcrown' })], free: null },
     { paid: [it('summon', 1)], free: null },
-    { paid: [it('joust', 40)], free: null },
+    { paid: [it('potion', 330)], free: null },
     { paid: [it('herobox', 1)], free: null },
     { paid: [it('potion', 80)], free: null },
     { paid: [it('cosmetic', 1, { id: 'dragonbane' })], free: null },
@@ -669,7 +669,10 @@ export const HORSE_POWER = { atk: GEAR_POWER.atk, def: GEAR_POWER.def, spd: 1 };
 export const HORSE_BREED = { gen0Breeds: 5, hours: 24, growHours: 24, bays: 3, freeBays: 1 };
 export const HORSE_BREED_FEE = { common: 500, uncommon: 925, rare: 1650, epic: 2575, legendary: 3225 };
 
-export const HORSE_MYTHIC = { name: t('data.horses.mythic', null, 'Starborn Mythsteed'), atk: 25, def: 25, spd: 40, farm: 10 };
+export const HORSE_MYTHIC = { name: t('data.horses.mythic', null, 'Starborn Mythsteed'), atk: 25, def: 25, spd: 40, farm: 20 };
+export const HORSE_MYTHIC_FARM20_FROM = Date.UTC(2026, 11, 12, 12);
+export const HORSE_MYTHIC_FARM_OLD = 10;
+export const mythicFarmAt = (ts) => (ts < HORSE_MYTHIC_FARM20_FROM ? HORSE_MYTHIC_FARM_OLD : HORSE_MYTHIC.farm);
 export const HORSE_FUSION = { count: 4, from: 'legendary', to: 'mythic', fee: 50000 };
 
 export const HOMESTEAD = {
@@ -884,6 +887,7 @@ export const MARKET = {
   heroFloor: { epic: 30000, legendary: 50000, mythic: 100000 },
   heroFloorMint: { epic: 3000, legendary: 5000, mythic: 10000 },
   horseFloor: 500,
+  horseFloorMythic: 50000,
   gearFloor: { common: 200, uncommon: 400, rare: 600, epic: 800, legendary: 1000, mythic: 1200 },
   jewelFloor: {
     common: [100, 150, 200, 250],
@@ -892,6 +896,7 @@ export const MARKET = {
     legendary: [4000, 4200, 4500, 5000],
     mythic: [6000, 7000, 8000, 9000],
   },
+  gemFloor: { common: 50, rare: 100, epic: 300, legendary: 500, mythic: 3000 },
   horseTrade: true,
   squireFloorPct: 0.8,
   squireTop: 10000000,

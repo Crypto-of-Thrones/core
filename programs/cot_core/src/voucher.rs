@@ -23,7 +23,7 @@ use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::Instruction;
 use solana_instructions_sysvar::{load_current_index_checked, load_instruction_at_checked};
 
-use crate::constants::{VOUCHER_DOMAIN, VOUCHER_MESSAGE_LEN};
+use crate::constants::{VOUCHER_DOMAIN, VOUCHER_DOMAIN_V4, VOUCHER_MESSAGE_LEN, VOUCHER_MESSAGE_LEN_V4};
 use crate::errors::CotError;
 
 
@@ -37,6 +37,8 @@ pub const CANONICAL_PUBKEY_OFFSET: usize = ED25519_DATA_START;
 pub const CANONICAL_SIGNATURE_OFFSET: usize = CANONICAL_PUBKEY_OFFSET + ED25519_PUBKEY_LEN;
 pub const CANONICAL_MESSAGE_OFFSET: usize = CANONICAL_SIGNATURE_OFFSET + ED25519_SIGNATURE_LEN;
 pub const CANONICAL_DATA_LEN: usize = CANONICAL_MESSAGE_OFFSET + VOUCHER_MESSAGE_LEN;
+
+pub const CANONICAL_DATA_LEN_V4: usize = CANONICAL_MESSAGE_OFFSET + VOUCHER_MESSAGE_LEN_V4;
 
 
 pub const SAME_INSTRUCTION: u16 = u16::MAX;
@@ -96,6 +98,102 @@ pub fn build_message(program_id: &Pubkey, player: &Pubkey, v: &ClaimVoucher) -> 
     msg
 }
 
+
+
+
+
+
+
+
+
+
+
+
+pub fn build_message_v4(
+    program_id: &Pubkey,
+    player: &Pubkey,
+    v: &ClaimVoucher,
+    lots: u8,
+) -> [u8; VOUCHER_MESSAGE_LEN_V4] {
+    let mut msg = [0u8; VOUCHER_MESSAGE_LEN_V4];
+    msg[..VOUCHER_MESSAGE_LEN].copy_from_slice(&build_message(program_id, player, v));
+    msg[..VOUCHER_DOMAIN_V4.len()].copy_from_slice(VOUCHER_DOMAIN_V4);
+    msg[VOUCHER_MESSAGE_LEN] = lots;
+    msg
+}
+
+
+
+
+
+
+
+fn v4_lot_count_hint(ix: &Instruction) -> Option<u8> {
+    let data = &ix.data;
+    if data.len() != CANONICAL_DATA_LEN_V4 {
+        return None;
+    }
+    let domain = &data[CANONICAL_MESSAGE_OFFSET..CANONICAL_MESSAGE_OFFSET + VOUCHER_DOMAIN_V4.len()];
+    if domain != VOUCHER_DOMAIN_V4.as_slice() {
+        return None;
+    }
+    data.last().copied()
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+pub fn check_voucher_instruction(
+    ix: &Instruction,
+    expected_signer: &Pubkey,
+    program_id: &Pubkey,
+    player: &Pubkey,
+    v: &ClaimVoucher,
+) -> Result<Option<u8>> {
+    match v4_lot_count_hint(ix) {
+        Some(lots) => {
+            let message = build_message_v4(program_id, player, v, lots);
+            check_ed25519_instruction(ix, expected_signer, &message)?;
+            Ok(Some(lots))
+        }
+        None => {
+            let message = build_message(program_id, player, v);
+            check_ed25519_instruction(ix, expected_signer, &message)?;
+            Ok(None)
+        }
+    }
+}
+
+
+
+
+pub fn verify_voucher(
+    instructions_sysvar: &AccountInfo,
+    expected_signer: &Pubkey,
+    program_id: &Pubkey,
+    player: &Pubkey,
+    v: &ClaimVoucher,
+) -> Result<Option<u8>> {
+    let ix = previous_instruction(instructions_sysvar)?;
+    check_voucher_instruction(&ix, expected_signer, program_id, player, v)
+}
+
 fn read_u16(data: &[u8], at: usize) -> Result<u16> {
     let bytes: [u8; 2] = data
         .get(at..at + 2)
@@ -106,11 +204,15 @@ fn read_u16(data: &[u8], at: usize) -> Result<u16> {
 
 
 
+
+
+
 pub fn check_ed25519_instruction(
     ix: &Instruction,
     expected_signer: &Pubkey,
-    expected_message: &[u8; VOUCHER_MESSAGE_LEN],
+    expected_message: &[u8],
 ) -> Result<()> {
+    let message_len = expected_message.len();
 
     require_keys_eq!(
         ix.program_id,
@@ -122,7 +224,7 @@ pub fn check_ed25519_instruction(
     let data = &ix.data;
 
     require!(
-        data.len() == CANONICAL_DATA_LEN,
+        data.len() == CANONICAL_MESSAGE_OFFSET + message_len,
         CotError::MalformedEd25519Instruction
     );
 
@@ -157,7 +259,7 @@ pub fn check_ed25519_instruction(
         public_key_offset as usize == CANONICAL_PUBKEY_OFFSET
             && signature_offset as usize == CANONICAL_SIGNATURE_OFFSET
             && message_data_offset as usize == CANONICAL_MESSAGE_OFFSET
-            && message_data_size as usize == VOUCHER_MESSAGE_LEN,
+            && message_data_size as usize == message_len,
         CotError::MalformedEd25519Instruction
     );
 
@@ -169,9 +271,9 @@ pub fn check_ed25519_instruction(
     );
 
 
-    let msg_bytes = &data[CANONICAL_MESSAGE_OFFSET..CANONICAL_MESSAGE_OFFSET + VOUCHER_MESSAGE_LEN];
+    let msg_bytes = &data[CANONICAL_MESSAGE_OFFSET..CANONICAL_MESSAGE_OFFSET + message_len];
     require!(
-        msg_bytes == expected_message.as_slice(),
+        msg_bytes == expected_message,
         CotError::VoucherMessageMismatch
     );
     Ok(())
@@ -183,15 +285,21 @@ pub fn check_ed25519_instruction(
 pub fn verify_voucher_signature(
     instructions_sysvar: &AccountInfo,
     expected_signer: &Pubkey,
-    expected_message: &[u8; VOUCHER_MESSAGE_LEN],
+    expected_message: &[u8],
 ) -> Result<()> {
+    let ix = previous_instruction(instructions_sysvar)?;
+    check_ed25519_instruction(&ix, expected_signer, expected_message)
+}
+
+
+
+fn previous_instruction(instructions_sysvar: &AccountInfo) -> Result<Instruction> {
     let current = load_current_index_checked(instructions_sysvar)? as usize;
 
     let prev = current
         .checked_sub(1)
         .ok_or(CotError::MissingEd25519Instruction)?;
-    let ix = load_instruction_at_checked(prev, instructions_sysvar)?;
-    check_ed25519_instruction(&ix, expected_signer, expected_message)
+    Ok(load_instruction_at_checked(prev, instructions_sysvar)?)
 }
 
 #[cfg(test)]
@@ -380,5 +488,89 @@ mod tests {
             false,
         ));
         assert_err(check_ed25519_instruction(&ix, &signer, &msg), CotError::MalformedEd25519Instruction);
+    }
+
+
+
+    #[test]
+    fn v4_message_layout_is_v3_with_its_domain_and_the_lot_count() {
+        let p = Pubkey::new_from_array([2u8; 32]);
+        let w = Pubkey::new_from_array([3u8; 32]);
+        let v = voucher(1_000, 7, 1_700_000_000);
+        let v3 = build_message(&p, &w, &v);
+        let v4 = build_message_v4(&p, &w, &v, 5);
+        assert_eq!(v4.len(), 173);
+        assert_eq!(&v4[0..12], b"COT_CLAIM_V4");
+        assert_eq!(&v4[12..172], &v3[12..172]);
+        assert_eq!(v4[172], 5);
+    }
+
+    #[test]
+    fn v3_and_v4_instructions_are_both_accepted_and_report_the_count() {
+        let signing = SigningKey::generate(&mut rand::rng());
+        let signer = Pubkey::new_from_array(signing.verifying_key().to_bytes());
+        let player = Pubkey::new_unique();
+        let v = voucher(1_000, 7, 1_700_000_000);
+        let ix3 = canonical_ix(&signing, &build_message(&crate::ID, &player, &v));
+        assert_eq!(check_voucher_instruction(&ix3, &signer, &crate::ID, &player, &v).unwrap(), None);
+        for lots in [1u8, 3, 8] {
+            let ix4 = canonical_ix(&signing, &build_message_v4(&crate::ID, &player, &v, lots));
+            assert_eq!(
+                check_voucher_instruction(&ix4, &signer, &crate::ID, &player, &v).unwrap(),
+                Some(lots)
+            );
+        }
+    }
+
+    #[test]
+    fn v4_instruction_still_binds_every_field() {
+        let signing = SigningKey::generate(&mut rand::rng());
+        let signer = Pubkey::new_from_array(signing.verifying_key().to_bytes());
+        let player = Pubkey::new_unique();
+        let v = voucher(1_000, 7, 1_700_000_000);
+        let ix4 = canonical_ix(&signing, &build_message_v4(&crate::ID, &player, &v, 2));
+
+        let more = ClaimVoucher { amount: 1_001, ..v };
+        assert_err(
+            check_voucher_instruction(&ix4, &signer, &crate::ID, &player, &more).map(|_| ()),
+            CotError::VoucherMessageMismatch,
+        );
+        assert_err(
+            check_voucher_instruction(&ix4, &signer, &crate::ID, &Pubkey::new_unique(), &v).map(|_| ()),
+            CotError::VoucherMessageMismatch,
+        );
+        assert_err(
+            check_voucher_instruction(&ix4, &signer, &Pubkey::new_unique(), &player, &v).map(|_| ()),
+            CotError::VoucherMessageMismatch,
+        );
+        assert_err(
+            check_voucher_instruction(&ix4, &Pubkey::new_unique(), &crate::ID, &player, &v).map(|_| ()),
+            CotError::WrongVoucherSigner,
+        );
+    }
+
+    #[test]
+    fn v4_domain_with_the_v3_length_is_refused() {
+
+
+        let signing = SigningKey::generate(&mut rand::rng());
+        let signer = Pubkey::new_from_array(signing.verifying_key().to_bytes());
+        let player = Pubkey::new_unique();
+        let v = voucher(1_000, 7, 1_700_000_000);
+        let mut msg = build_message(&crate::ID, &player, &v);
+        msg[..12].copy_from_slice(b"COT_CLAIM_V4");
+        let ix = canonical_ix(&signing, &msg);
+        assert_err(
+            check_voucher_instruction(&ix, &signer, &crate::ID, &player, &v).map(|_| ()),
+            CotError::VoucherMessageMismatch,
+        );
+
+        let mut msg = build_message_v4(&crate::ID, &player, &v, 2).to_vec();
+        msg[..12].copy_from_slice(b"COT_CLAIM_V3");
+        let ix = canonical_ix(&signing, &msg);
+        assert_err(
+            check_voucher_instruction(&ix, &signer, &crate::ID, &player, &v).map(|_| ()),
+            CotError::MalformedEd25519Instruction,
+        );
     }
 }

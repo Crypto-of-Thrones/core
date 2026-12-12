@@ -1,10 +1,10 @@
-import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER } from './data.js';
+import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, mythicFarmAt } from './data.js';
 import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
 import { REALM_LIVE } from './realmlive.js';
 import { restFedSec, starvingAt, hungerBarMs, hungerSlowAt, squireFeedAt, nextFoodReset, hungerMsLeft } from './homestead.js';
-import { horseFarmMap, FUSED_HORSES } from './horses.js';
+import { horseFarmMap } from './horses.js';
 import { huntSpan, ruleRateOf, restStep, squirePass, squireModeOf, castleRankOf, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
 
 export const ENGINE_V = 1;
@@ -19,7 +19,10 @@ export const MINT_NO_E_FROM = Date.UTC(2026, 11, 4, 21);
 
 export const MINT_NO_E_UNTIL = Date.UTC(2026, 11, 10, 12);
 
-export const mintNoEAt = (from) => from >= MINT_NO_E_FROM && from < Math.min(MINT_NO_E_UNTIL, MINT_TIER.convertAt);
+export const MINT_NO_E_AGAIN_FROM = Date.UTC(2026, 11, 11, 14);
+
+export const mintNoEAt = (from) => (from >= MINT_NO_E_FROM && from < Math.min(MINT_NO_E_UNTIL, MINT_TIER.convertAt))
+  || from >= MINT_NO_E_AGAIN_FROM;
 
 export const HOLD_FARM = { pct: 10, days: 7, from: Date.UTC(2026, 11, 10) };
 
@@ -107,7 +110,7 @@ export function castleIndexOf(castles) {
   return -1;
 }
 
-export function legRules({ castles, squire, boosts, lots, horses, withdrawals, heroes } = {}, hunger = false) {
+export function legRules({ castles, squire, boosts, lots, horses, withdrawals, heroes } = {}, hunger = false, at = Date.now()) {
   return {
     castle: castleIndexOf(castles),
     autoSend: castles?.autoSend !== false,
@@ -118,7 +121,7 @@ export function legRules({ castles, squire, boosts, lots, horses, withdrawals, h
     squireKill: (squire?.owned || 0) > 0 && squire.on !== false && squireModeOf(squire.focus) === 'kill',
     oilUntil: Number.isFinite(boosts?.oil) ? boosts.oil : 0,
     lots: lots || [],
-    horseFarm: horseFarmMap(horses),
+    horseFarm: horseFarmMap(horses, at),
     holdFrom: holdStartOf(withdrawals, heroes),
   };
 }
@@ -127,7 +130,7 @@ export function accountForecast(acct, from, to, warShare, hunger = false) {
   const heroes = (acct?.heroes || []).filter((h) => HEROES[h.key]).map((h) => (['work', 'rest', 'idle'].includes(h.status) ? h : { ...h, status: 'idle' }));
   const ids = new Set(heroes.filter((h) => h.status === 'work' && !brokenOf(h) && !isTrial(h)).map((h) => h.id));
   const realm = acct?.emission > 0 ? { emission: acct.emission, index: REALM_LIVE.index } : null;
-  return forecastLeg(legInput(heroes, from, to, { live: true, ...legRules(acct, hunger), realm }), warShare, ids);
+  return forecastLeg(legInput(heroes, from, to, { live: true, ...legRules(acct, hunger, from), realm }), warShare, ids);
 }
 
 export const LEGACY_CASTLE_BONUS = Object.freeze([0, 10, 25, 40, 60, 80]);
@@ -342,7 +345,8 @@ export function legHeroesBad(heroes, from) {
     if (h.level > LEVEL_MAX[HEROES[h.key].rarity]) return true;
     if (h.shield !== undefined && h.shield > maxShieldOf(h)) return true;
     if (h.since !== undefined && !Number.isFinite(h.since)) return true;
-    if (h.horseFarm !== undefined && ![...Object.values(HORSES), ...Object.values(FUSED_HORSES)].some((x) => x.farm === h.horseFarm)) return true;
+    if (h.horseFarm !== undefined && !Object.values(HORSES).some((x) => x.farm === h.horseFarm)
+      && mythicFarmAt(from) !== h.horseFarm) return true;
     if (h.fedUntil !== undefined && !(Number.isFinite(h.fedUntil) && Number.isFinite(from) && h.fedUntil <= from + FED_AHEAD_MS())) return true;
   }
   return false;

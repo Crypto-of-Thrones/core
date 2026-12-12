@@ -160,4 +160,18 @@ pub enum CotError {
     NotSettlerOrAdmin,
     #[msg("Auction escrow holds less than its rent, highest bid and stranded refunds")]
     EscrowShort,
+
+
+
+    #[msg("A settlement cap is above the hard ceiling MAX_SETTLE_CAP")]
+    SettleCapAboveMax,
+    #[msg("Re-anchor would move the ledger head back to an earlier epoch")]
+    ReanchorEpochBackwards,
+
+    #[msg("Voucher lot count must be between 1 and MAX_CLAIM_LOTS")]
+    InvalidLotCount,
+
+
+    #[msg("Treasury requires a memo and the SPL Memo program was not passed")]
+    TreasuryMemoProgramMissing,
 }

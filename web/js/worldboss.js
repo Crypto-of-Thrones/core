@@ -24,7 +24,7 @@ const BOSS_RULES = {
   eventsFund: [20e6, 40e6],
   poolPct: 6,
   floorPct: 20,
-  entry: 2500,
+  entry: 0,
   roomFee: 5000,
   potPct: 80,
   fill: 15 * 60,
