@@ -25,7 +25,7 @@ import { CUP, CUP_POOL, cupPoolWeek, cupPoolPay, cupRun, cupPay, cupDivision, cu
 import { BET, betPayout, openAt as betOpenAt, closeAt as betCloseAt, betRaceId, betResult, betRound, betSeal, laneOk as betLaneOk, stakeOk as betStakeOk } from './horsebet.js';
 import { TRAINING } from './data.js';
 import { WORKYARD, YARDS, LEVEL_TARGETS, levelCost as yardLevelCost } from './workyard.js';
-import { normalizeWorkyard, hireBlock, hireWorker, collectBlock, collectYard, readyOf as yardReadyOf, levelOf as yardLevelOf, raiseLevel } from './workyard.js';
+import { normalizeWorkyard, hireBlock, hireWorker, collectBlock, collectYard, readyOf as yardReadyOf, levelOf as yardLevelOf, raiseLevel, WALL_WOOD, buildWall, wallBlock, levelBlock } from './workyard.js';
 import { WHEEL, wedgeAt, LOGIN, FIRSTS, dropItems, WHEEL_ALL_MAX, WHEEL_BEFORE_CRY1260, FIRSTS_BEFORE_CRY1260 } from './claims.js';
 import { chestPick, CHEST_PICK } from './tasks.js';
 import { taxOf } from './marketrules.js';
@@ -66,7 +66,7 @@ import { HORSE_FUSION } from './data.js';
 import { joustDay } from './joust.js';
 import { BOSSES, prizeCount, vigilHp } from './raidrules.js';
 import { boxContents } from './boxrules.js';
-import { createFight, fightResult, hpLordsOf, scaledHp, WORLD_BOSS } from './worldboss.js';
+import { createFight, fight3, fightResult, hpLordsOf, scaledHp, WORLD_BOSS } from './worldboss.js';
 import { VIGIL_DRAW, fightOutcome, vigilDrawId, fightStartOf } from './raidrules.js';
 import { routeOf, rollVoyage, FORGE_MAX } from './expedition.js';
 import { rollWorkers, rollCatch, FISH_DRAW, taskYield } from './homestead.js';
@@ -77,7 +77,7 @@ import { rewardOf, seasonOf } from './passrules.js';
 import { payAmount, usdCentsOf } from './grant.js';
 import { checkClaimRef } from './claimref.js';
 import { descentSeed } from './descentrank.js';
-import { solEntryKey, solEntrySig, solEntryWhy, solEventsWhy } from './solauction.js';
+import { solEntryKey, solEntrySig, solEntryWhy, solEventWallets, solEventsWhy } from './solauction.js';
 import { DESCENT, STAGES, isBossFloor, stageOf, waveSize } from './descentsim.js';
 import { voyageMs } from './expedition.js';
 import { forgeLevelOf } from './expedition.js';
@@ -231,6 +231,7 @@ export const BOSS_BEACONS_FROM = Date.UTC(2026, 10, 17, 2, 0);
 export const CRY1054_FROM = Date.UTC(2026, 11, 5);
 export { WB_POOL_CAP_FROM } from './worldboss.js';
 export { WB_FIGHT2_FROM } from './worldboss.js';
+export { WB_FIGHT3_FROM } from './worldboss.js';
 export const BOSS_HP_WINDOW_MAX = 7 * 24 * 3600e3;
 export const WORLD_BOSS_ENTRY_PRE1011_UNTIL = Date.UTC(2026, 11, 2, 23, 0);
 const WORLD_BOSS_ENTRY_PRE1011 = 25000;
@@ -736,6 +737,7 @@ export const RULES = {
   cup: {
     count: () => CUP.draws,
     check: (u, a, r, extra, draw, ctx) => {
+      if (ctx?.mainnet === true) return false;
       if (!cupFighterOk(a.me) || !cupTestSizeOk(a.paid) || (a.division !== undefined && !cupDivisionOk(a.division))) return false;
       if (a.division !== undefined && !heroRankFitOk(ctx, (rarity) => a.division === cupDivision(rarity))) return false;
       const run = cupRun(a.me, u[0], u[1], a.paid);
@@ -1152,8 +1154,9 @@ export const RULES = {
       if (seal !== r.seal || seeds !== r.seeds || ev.seeds.at(-1) !== draw.randomness) return false;
       const w = { start: ev.start, end: ev.end, boss: ev.boss };
       if (ev.hpLords !== undefined) {
-        if (ev.hpLords !== hpLordsOf(w) || !Number.isSafeInteger(ev.hpEnd) || ev.hpEnd < ev.end || ev.hpEnd - ev.start > BOSS_HP_WINDOW_MAX
-          || ev.maxHp !== scaledHp({ start: ev.start, end: ev.hpEnd, boss: ev.boss }, ev.hpLords)
+        const sized = fight3(w);
+        if ((!sized && ev.hpLords !== hpLordsOf(w)) || !Number.isSafeInteger(ev.hpEnd) || ev.hpEnd < ev.end || ev.hpEnd - ev.start > BOSS_HP_WINDOW_MAX
+          || (!sized && ev.maxHp !== scaledHp({ start: ev.start, end: ev.hpEnd, boss: ev.boss }, ev.hpLords))
           || (book.rooms || []).length || book.joins.some((j) => j.room)) return false;
       } else if (ev.start >= CRY1054_FROM) return false;
       if (r.beacons !== undefined) {
@@ -1170,6 +1173,7 @@ export const RULES = {
         : ev.start < WORLD_BOSS_ENTRY_PRE1253_UNTIL ? roundCot(spendBase(WORLD_BOSS_ENTRY_PRE1253)) : null;
       const joins = oldEntry == null ? book.joins : book.joins.map((j) => (j.entry == null ? { ...j, entry: oldEntry } : j));
       const f = createFight(w, [], ev.maxHp, { book: { ...book, joins, seeds: ev.seeds } }).advance(ev.seeds.length).close();
+      if (f.sized != null && (ev.maxHp !== f.max || ev.hpLords !== f.sized)) return false;
       const res = fightResult(w, f, ev.fund);
       const i = res.ranking.findIndex((x) => x.name === ctx.acct);
       if (i < 0) return false;
@@ -2063,6 +2067,7 @@ export const CUP_POOL_FROM = Date.UTC(2026, 11, 10, 23, 0);
 export const HERO_STAKE_FROM = Date.UTC(2026, 11, 4, 10, 0);
 
 export const WORKYARD_FROM = Date.UTC(2026, 11, 7, 15, 0);
+export const WALL_FROM = Date.UTC(2026, 11, 12, 9, 0);
 
 function workyardRefsOk(a) {
   const n = (x) => Number.isSafeInteger(x) && x >= 0;
@@ -2072,10 +2077,11 @@ function workyardRefsOk(a) {
     const cost = LEVEL_TARGETS.includes(a.target) ? yardLevelCost(a.target, a.from) : null;
     return !!cost && a.to === a.from + 1 && a.stone === cost[0] && a.wood === cost[1];
   }
+  if (a.do === 'wall') return n(a.from) && n(a.wood) && a.wood >= 1 && a.to === a.from + a.wood && a.to <= WALL_WOOD;
   return false;
 }
 
-function workyardStepOk(r, a, ts) {
+function workyardStepOk(r, a, ts, stock = false) {
   if (!workyardRefsOk(a)) return false;
   if (a.do === 'hire') {
     if (hireBlock(r, a.yard) || a.from !== r.yards[a.yard].workers) return false;
@@ -2087,8 +2093,16 @@ function workyardStepOk(r, a, ts) {
     collectYard(r, a.yard, ts);
     return true;
   }
-  if (a.from !== yardLevelOf(r, a.target)) return false;
+  const blocks = (b) => !!b && (stock || (b !== 'wallShort' && b !== 'yardShort'));
+  if (a.do === 'wall') {
+    if (a.from !== r.wall || blocks(wallBlock(r, a.wood))) return false;
+    buildWall(r, a.wood);
+    if (!stock) r.wood = Math.max(0, r.wood);
+    return true;
+  }
+  if (a.from !== yardLevelOf(r, a.target) || blocks(levelBlock(r, a.target))) return false;
   raiseLevel(r, a.target, ts);
+  if (!stock) { r.stone = Math.max(0, r.stone); r.wood = Math.max(0, r.wood); }
   return true;
 }
 
@@ -2106,15 +2120,50 @@ export function workyardHistoryOk(act, entries) {
   }
   if (!reached) return null;
   let r = null;
+  const yard = { stock: true, listed: new Map(), bought: new Set() };
   for (const x of [...span.reverse(), act]) {
-    if (x.kind !== 'workyard') continue;
+    if (x.kind !== 'workyard') {
+      if (x !== act && yard.stock) {
+        const lot = stockMove(x, yard);
+        if (lot) { r ||= normalizeWorkyard(null, x.ts); r[lot.key] += lot.n; }
+      }
+      continue;
+    }
     if (hiddenRow(x) || maskedRow(x) || showsMaskText(dataOf(x))) return null;
     const d = dataOf(x);
     if (d.stage !== 'act') continue;
     r ||= normalizeWorkyard(null, x.ts);
-    if (!workyardStepOk(r, d.refs || {}, x.ts)) return x === act ? false : null;
+    if (!workyardStepOk(r, d.refs || {}, x.ts, yard.stock)) return x === act ? false : null;
   }
   return true;
+}
+
+const resLot = (g) => (g && Object.values(YARDS).includes(g.key) && Number.isSafeInteger(g.n) && g.n >= 1 ? { key: g.key, n: g.n } : null);
+
+function stockMove(x, yard) {
+  const market = x.kind === 'marketList' || x.kind === 'marketCancel' || x.kind === 'marketBuy';
+  if (hiddenRow(x) || x.kind === 'accountMoveOut' || (market && maskedRow(x))) { yard.stock = false; return null; }
+  if (!market) return null;
+  let d;
+  try { d = dataOf(x); } catch { yard.stock = false; return null; }
+  const r = d.refs || {};
+  if (r.item !== 'res') return null;
+  if (x.kind === 'marketCancel') {
+    const lot = yard.listed.get(r.listing);
+    if (!lot) { yard.stock = false; return null; }
+    yard.listed.delete(r.listing);
+    return lot;
+  }
+  const lot = resLot(r.goods?.res);
+  if (!lot) { yard.stock = false; return null; }
+  if (x.kind === 'marketList') {
+    if (yard.listed.has(r.listing)) return null;
+    yard.listed.set(r.listing, lot);
+    return { key: lot.key, n: -lot.n };
+  }
+  if (yard.bought.has(r.listing)) return null;
+  yard.bought.add(r.listing);
+  return lot;
 }
 
 const heroStakeQuoteOk = (q, usd) => !!q && q.usd === usd && q.usdPerCot > 0 && Number.isFinite(q.usdPerCot) && q.cot === Math.ceil(q.usd / q.usdPerCot);
@@ -2286,7 +2335,7 @@ const PRICES = {
       : a.free === undefined && a.week <= CUP_POOL.fromWeek ? milli(priced(CUP.entry, d)) : NaN)
     : NaN),
   workyard: (a, d, act) => {
-    if ((Number.isFinite(act?.ts) && act.ts < WORKYARD_FROM) || !workyardRefsOk(a)) return NaN;
+    if ((Number.isFinite(act?.ts) && act.ts < (a.do === 'wall' ? WALL_FROM : WORKYARD_FROM)) || !workyardRefsOk(a)) return NaN;
     if (a.do !== 'hire') return 0;
     return d.from !== 'war' ? milli(priced(WORKYARD.workerCost, d)) : NaN;
   },
@@ -3118,9 +3167,10 @@ function holdIndex(entries) {
       ix.castle.push({ seq: x.seq, ts: x.ts, ...(Number.isInteger(tier) ? { tiers: [tier] } : { tiers: [], unknown: true }), n: 1 });
     }
     else if (!(x.kind === 'auctionMint' && Number.isFinite(r.fallback?.castle))) walk(r, (v) => { if (v.kind === 'castle' && Number.isInteger(v.tier)) ix.castle.push({ seq: x.seq, ts: x.ts, tiers: [v.tier, v.tier - 1], n: 1 }); });
-    if (x.kind === 'stake') ix.lots.push({ seq: x.seq, ts: x.ts, add: { id: r.lot, pool: r.pool, amount: r.amount } });
-    else if (x.kind === 'unstake') ix.lots.push({ seq: x.seq, ts: x.ts, remove: Array.isArray(r.lots) ? r.lots : [] });
-    else if (x.kind === 'stakeMove') ix.lots.push({ seq: x.seq, ts: x.ts, move: Array.isArray(r.lots) ? r.lots : [], pool: r.pool });
+    const lotMask = x.redacted === true ? { masked: true } : {};
+    if (x.kind === 'stake') ix.lots.push({ seq: x.seq, ts: x.ts, add: { id: r.lot, pool: r.pool, amount: r.amount }, ...lotMask });
+    else if (x.kind === 'unstake') ix.lots.push({ seq: x.seq, ts: x.ts, remove: Array.isArray(r.lots) ? r.lots : [], ...lotMask });
+    else if (x.kind === 'stakeMove') ix.lots.push({ seq: x.seq, ts: x.ts, move: Array.isArray(r.lots) ? r.lots : [], pool: r.pool, ...lotMask });
     if (x.kind === 'fusion' && d.stage === 'act') heroIdsOf(r.heroesIn).forEach((id) => hero(id, x, -1));
     else if (x.kind === 'fusion') {
       const out = Array.isArray(r.heroesOut) ? r.heroesOut : [];
@@ -3300,16 +3350,21 @@ function legsHeldOk(rev, r, entries, boxKeys = null) {
     }
     const lots = Array.isArray(leg.lots) ? leg.lots : [];
     if (lots.length) {
-      if (!told) unsure = true;
+      if (!told || ix.lots.some((x) => x.masked && mine(x))) unsure = true;
       else {
         const held = new Map();
         for (const x of ix.lots) {
           if (!mine(x)) continue;
           if (x.add) held.set(x.add.id, { ...x.add, ts: x.ts, farm: x.add.pool === 'farm' });
-          for (const id of x.move || []) if (held.has(id) && x.pool === 'farm') held.get(id).farm = true;
+          for (const id of x.move || []) {
+            const l = held.get(id);
+            if (!l) continue;
+            if (x.pool === 'farm' ? given(x, leg) : gone(x, leg.from)) l.farm = x.pool === 'farm';
+            if (within(x, leg)) l.cut = true;
+          }
           if (x.remove && gone(x, leg.from)) for (const id of x.remove) held.delete(id);
         }
-        const pool = [...held.values()].filter((l) => l.farm);
+        const pool = [...held.values()].filter((l) => l.farm && !l.cut);
         for (const l of lots) {
           const i = pool.findIndex((p) => p.amount === l?.amount && Number.isFinite(l?.at) && Math.abs(p.ts - l.at) <= HOLD_SLACK_MS);
           if (i < 0) return false;
@@ -3854,11 +3909,11 @@ export const DESCENT_RANK_FROM = Date.UTC(2026, 11, 8, 13, 0);
 
 const SQUIRE_PROMO_GRACE_MS = 30 * 60e3;
 
-function bossJoinsOk(ctx, ev) {
+export function bossJoinsOk(ctx, ev) {
   const entries = ctx?.entries;
   const rev = ctx?.entry;
   if (!Array.isArray(entries) || !rev || !ctx.acct) return null;
-  const mine = ev.book.joins.filter((j) => j.lord === ctx.acct && j.void !== true);
+  const mine = ev.book.joins.filter((j) => j.lord === ctx.acct);
   if (!mine.length) return true;
   const before = entries.filter((x) => x.seq < rev.seq);
   let unsure = !(before.some((x) => x.seq === 1) && before.length === rev.seq - 1);
@@ -4136,12 +4191,18 @@ export async function verifyEntry(e, entries, opts = {}) {
     if (entries.some((x) => x.seq !== e.seq && x.kind === e.kind && dataOf(x).refs?.sol !== undefined && solEntryKey(x.kind, dataOf(x)) === key)) return bad('duplicate');
     const sig = solEntrySig(e.kind, d);
     if (opts.solTx && typeof sig === 'string') {
-      const got = await Promise.resolve(opts.solTx(sig, e)).catch(() => null);
-      if (!Array.isArray(got?.events)) return done({ status: 'fail', steps, why: 'solTx' });
-      const m = solEventsWhy(e.kind, d, got.events, opts.wallet, got.runRef);
-      if (m) return bad(m);
-      steps.rule = 'ok';
-      actProven = true;
+      const got = await Promise.resolve(opts.solTx(sig, e)).catch(() => undefined);
+      if (got === null) { actProven = false; sigWhy ||= 'sol transaction not provable'; }
+      else if (!Array.isArray(got?.events)) return done({ status: 'fail', steps, why: 'solTx' });
+      else {
+        const wallet = typeof opts.wallet === 'function' ? await Promise.resolve(opts.wallet(e, entries, got.events)).catch(() => null) : opts.wallet;
+        const m = solEventsWhy(e.kind, d, got.events, wallet, got.runRef);
+        if (!m) {
+          steps.rule = 'ok';
+          actProven = true;
+        } else if (m === 'event' && solEventWallets(got.events).some((w) => !solEventsWhy(e.kind, d, got.events, w, got.runRef))) { actProven = false; sigWhy ||= 'sol wallet not proven'; }
+        else return bad(m);
+      }
     } else sigWhy ||= 'sol transaction not read';
   }
   if (!masked && d.v === 2 && d.stage === 'act' && !Object.hasOwn(PRICES, e.kind) && !GRANT_CHECKED.has(e.kind) && !ACT_CREDIT_KINDS.has(e.kind) && !Object.hasOwn(STATIC_RULES, e.kind)
@@ -4475,6 +4536,7 @@ export async function checkProof(p, entries, seq, acct = null) {
   const out = { epoch: p.epoch, root: p.root, hash: p.hash, leafCount: p.leafCount, prevHash: p.prevHash, anchor: p.anchor || null };
   if (!p.closed) return { status: 'wait', ...out };
   const bad = (why) => ({ status: 'bad', why, ...out });
+  if (![p.epoch, p.leafCount, leaf.seqFrom, leaf.seqTo].every(Number.isSafeInteger)) return bad('shape');
   if (acct && leaf.acct !== acct) return bad('acct');
   if (seq < leaf.seqFrom || seq > leaf.seqTo) return bad('range');
   const run = entries.filter((x) => x.seq >= seq && x.seq <= leaf.seqTo);
@@ -4682,7 +4744,12 @@ export function anchorChecker(o = {}) {
   return async (m, e) => {
     if (!m || m.status === 'bad' || m.status === 'skip') return null;
     if (m?.status !== 'ok') {
-      const epoch = Number.isSafeInteger(m?.epoch) ? m.epoch : Math.floor(e.ts / EPOCH_MS);
+      const own = Math.floor(e.ts / EPOCH_MS);
+      if (m?.status === 'wait' && m.epoch !== undefined && m.epoch !== own
+        && !(m.epoch === own + 1 && e.ts >= m.epoch * EPOCH_MS - EPOCH_TS_SLACK_MS)) {
+        return { status: 'bad', why: `open proof names hour ${m.epoch}, the entry is of hour ${own}` };
+      }
+      const epoch = m?.status !== 'wait' && Number.isSafeInteger(m?.epoch) ? m.epoch : own;
       const now = o.now ?? Date.now();
       if (futureEpoch(epoch, now)) return { status: 'bad', why: `hour ${epoch} is in the future` };
       return now >= anchorDue(epoch)

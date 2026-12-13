@@ -6,6 +6,21 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-13
+
+### Changed
+
+- **Verifier**: changed `web/js/ledgerverify.js`; 1 new file.
+- **CLI**: changed `tools/verify/verify.mjs`.
+- **Program**: SBPF v3 build in `programs/scripts/verifiable-build.sh`; `security.txt` in `programs/cot_core/src/lib.rs` names this release; the LiteSVM tests (`tests/cu.rs`, `tests/litesvm_cot_core.rs`) run with the mainnet deployment rules, and the new `tests/sbpfv3_upgrade.rs` checks the upgrade.
+- **Rules**: changed `web/js/gear.js`, `web/js/solauction.js`, `web/js/worldboss.js`.
+- **Repository**: changed `README.md` (deployed program, audit scope and the SBPF v3 verify commands).
+- **Security notes**: new `docs/security/sol-auction-pause.md`, which SOL auction instructions work while the program is paused, and why.
+
+### Fixed
+
+- External reports, listed with their researchers in the release notes.
+
 ## [0.1.15] - 2026-12-12
 
 ### Changed

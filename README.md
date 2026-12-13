@@ -355,26 +355,31 @@ stays in the reward vault; the name is kept from the first version of the progra
 | Cluster | Solana mainnet-beta (live since 2026-11-20) |
 | Program id | `Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC` |
 | Framework | Anchor 1.2.2, Solana 3.1.10 toolchain (`programs/Anchor.toml`) |
-| Executable hash (`solana-verify get-program-hash`) | `9051ee392c5fd8ec8b1e83e3af5c55555c1e59fbd75b910cb2f91bd99d4663aa` |
-| SHA-256 of the deployed `cot_core.so` (627,576 bytes) | `1c8110880a347156f1be0082cdc3a9833c0b1253d52f147d3bd7a7c97f621251` |
+| Executable hash (`solana-verify get-program-hash`) | `c8285fb24d39fe9565f19192f8dfaf952ed4afbe552cd9426fdc231ab55c308c` (build of core v0.1.11) |
+| SHA-256 of the deployed `cot_core.so` (740,344 bytes) | `d7730788d3cc903dfcc08437aaf0c099c686bc69e37d606024f71fb43229d041` |
+| Program build of this release | `a6052efd769d1663a478ee60bbd6bb9b8b9abca6c28cc2f5e67c185ffebd0653` (SBPF v3), pending the program upgrade through the multisig |
 | Upgrade authority | a Squads multisig vault (2 of 3 signers, 24 hour time lock); read it on chain with `solana program show <program id>` |
 | Devnet beta program | `9Ba34xzmNb9WP8YrhRi2brwnFJLdNsAZrQmgA6FRK5k4` (built with the cargo feature `devnet`) |
 
 ### Audit scope of the program
 
-Everything under `programs/cot_core/`: about 3,600 lines of Rust in `src/`, the instruction
-interface in `idl/cot_core.json`, and the tests in `tests/` (LiteSVM integration tests and a
-compute budget test).
+Everything under `programs/cot_core/`: about 5,100 lines of Rust in `src/`, the instruction
+interface in `idl/cot_core.json`, and the tests in `tests/` (LiteSVM integration tests, a
+compute budget test and a program upgrade test, all on a VM with the mainnet feature set).
 
 - Instructions: `initialize`, `accept_admin`, `update_config`, `set_settle_caps`, `pause`,
   `unpause`, `fund_vault`, `init_player`, `spend`, `pay_sol`, `claim_with_voucher`,
-  `cancel_nonce`, `init_ledger_head`, `settle_epoch`, `reanchor_ledger_head`.
-- Accounts: `Config`, `PlayerState`, `LedgerHead`, plus the program-derived token vaults.
+  `cancel_nonce`, `init_ledger_head`, `settle_epoch`, `reanchor_ledger_head`, `open_sol_auction`,
+  `bid_sol`, `settle_sol`, `expire_sol_auction`, `cancel_sol_auction`.
+- Accounts: `Config`, `PlayerState`, `LedgerHead`, `SolAuctionHouse`, `SolAuction`, plus the
+  program-derived token vaults.
 - Points worth the closest look: the ed25519 voucher check and nonce replay protection
   (`voucher.rs`, `instructions/claim.rs`, `instructions/cancel.rs`), the fee split and integer
   math (`math.rs`, `instructions/spend.rs`), the token transfers (`token_ops.rs`, Token and
-  Token-2022), the settlement window and its per-hour caps (`instructions/settle.rs`), and the
-  admin and pause paths (`instructions/admin.rs`).
+  Token-2022), the settlement window and its per-hour caps (`instructions/settle.rs`), the
+  admin and pause paths (`instructions/admin.rs`), and the SOL auctions
+  (`instructions/sol_auction.rs`: escrow, deadlines, penalty, pause; see
+  `docs/security/sol-auction-pause.md`).
 
 ### Reproduce the deployed binary
 
@@ -383,6 +388,23 @@ compute budget test).
 official Docker image pinned by digest, so the same tree always gives the same program hash.
 Needs Docker and Rust.
 
+The program is built for SBPF v3 (`--arch v3`), the only version mainnet still accepts for a new
+deployment or upgrade (feature `B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g`). The image ships
+platform-tools v1.52, which cannot build SBPF v3, so the script uses platform-tools v1.53 (same
+Rust 1.89.0 and LLVM 20): it downloads the official `platform-tools-linux-x86_64.tar.bz2` of the
+[v1.53 release](https://github.com/anza-xyz/platform-tools/releases/tag/v1.53), refuses it unless
+its SHA-256 is `876b5c294a38d41d40bed4592911091e92cc3f399dd17a0f9cac87b1df9ab120`, and makes
+`cargo-build-sbf` use that copy instead of downloading its own. If you run `solana-verify`
+yourself instead of the script (`build`, `verify-from-repo`), pass the same arguments, and
+`cargo-build-sbf` downloads the same asset:
+
+```sh
+solana-verify verify-from-repo --mount-path programs --library-name cot_core \
+  --program-id Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC \
+  --arch v3 "--cargo-build-sbf-args=--tools-version v1.53" \
+  https://github.com/Crypto-of-Thrones/core
+```
+
 ```sh
 git clone https://github.com/Crypto-of-Thrones/core.git && cd core/programs
 bash scripts/verifiable-build.sh          # mainnet build, default features
@@ -390,13 +412,16 @@ solana-verify get-program-hash -u https://api.mainnet-beta.solana.com \
   Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC
 ```
 
-The executable hash the script prints must equal the on-chain one. Every token of the Rust
+Built on the release whose program is the one deployed (see "Deployed program"), the executable
+hash the script prints must equal the on-chain one; a release whose program build is still
+pending the upgrade gives that pending hash instead. Every token of the Rust
 sources keeps the line and column it had in the tree the program was deployed from (only
 comments were removed), so the file and line locations compiled into the binary are the same.
 
 The program embeds a `security.txt` (`programs/cot_core/src/lib.rs`, read it with
 `query-security-txt`). Its `source_release` is the tag of this release in this repository. Its
-`source_revision` is the commit of the game's own repository the deployed binary was built from.
+`source_revision` is the commit of the game's own repository that holds the program source the
+deployed binary was built from.
 That history is not public, so the binding between this repository and the deployed program is
 the reproduced hash above, not the commit id: the `source_revision` of the deployed program is a
 commit of the game's repository, not of this one, and looking it up here finds nothing. The field changes only with a program upgrade,

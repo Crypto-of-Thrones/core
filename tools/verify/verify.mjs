@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor, priceAnchorCheck } from '../../web/js/ledgerverify.js';
+import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor, priceAnchorCheck, acctOf } from '../../web/js/ledgerverify.js';
+import { solTxReader, solWalletOf } from '../../web/js/chainevents.js';
 import { SERVER_URL, MAINNET, COT_PROGRAM_ID } from '../../web/js/buildprofile.js';
 import * as PROFILE from '../../web/js/buildprofile.js';
 import { replay, summary } from '../../web/js/descentsim.js';
@@ -230,12 +231,14 @@ export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null
   const duelLog = (match) => getJson(fetchFn, `${o.base}/duel/${encodeURIComponent(match)}/log`);
   const claimRef = o.acct && o.rpc ? { rpc: o.rpc, programId: o.program, fetchFn, ...(o.bridgeFrom ? { bridgeFrom: o.bridgeFrom } : {}) } : undefined;
   const context = o.context ? recordReader(o, fetchFn) : undefined;
+  const solTx = o.rpc ? solTxReader({ rpc: o.rpc, programId: o.program, fetchFn }) : undefined;
+  const wallet = solWalletOf({ acct: o.acct || acctOf(entries) });
   const rows = [];
   const chain = await verifyChain(entries);
   const tail = tailProblem(entries, tailHead);
   const history = problem || historyProblem(o, entries, head) || (tail?.fail ? { why: tail.fail } : null);
   for (const e of entries) {
-    let r = await verifyEntry(e, entries, { info, merkle, anchor, rulesRef, usdDay, mainnet: !!o.mainnet, duelLog, claimRef, context, ...(o.acct ? { acct: o.acct } : {}) }).catch((err) => ({ status: 'fail', why: err.message, steps: {} }));
+    let r = await verifyEntry(e, entries, { info, merkle, anchor, rulesRef, usdDay, mainnet: !!o.mainnet, duelLog, claimRef, context, solTx, wallet, ...(o.acct ? { acct: o.acct } : {}) }).catch((err) => ({ status: 'fail', why: err.message, steps: {} }));
     if (r.anchor?.status === 'fail' && !FAIL.has(r.status)) r = { ...r, status: 'fail', why: 'anchor' };
     const why = (r.why === 'anchor' || r.steps.anchor === 'pending' || r.steps.anchor === 'unchecked' ? `anchor ${r.anchor?.status}: ${r.anchor?.why}`
       : r.why === 'merkle' && r.merkle?.why ? `merkle: ${r.merkle.why}`

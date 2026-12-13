@@ -110,6 +110,14 @@ export function solEntryKey(kind, d) {
   return null;
 }
 
+export function solEventWallets(events) {
+  const out = new Set();
+  for (const e of Array.isArray(events) ? events : []) {
+    for (const k of ['bidder', 'winner', 'player']) if (typeof e?.data?.[k] === 'string') out.add(e.data[k]);
+  }
+  return [...out];
+}
+
 export const solEntrySig = (kind, d) => (kind === 'auctionMint' && d?.refs?.locked === false ? d?.chain?.sig : d?.refs?.sig);
 
 export function solEventsWhy(kind, d, events, wallet, openedRunRef) {

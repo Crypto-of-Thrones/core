@@ -18,8 +18,10 @@
 
 #![cfg(feature = "test-sbf")]
 
+mod mainnet_like;
+
 use anchor_lang::prelude::Pubkey;
-use anchor_lang::{AccountDeserialize, AnchorDeserialize, Discriminator, InstructionData, ToAccountMetas};
+use anchor_lang::{AccountDeserialize, AnchorDeserialize, Discriminator, InstructionData, Space, ToAccountMetas};
 use ed25519_dalek::{Signer as DalekSigner, SigningKey};
 use litesvm::LiteSVM;
 use solana_account::Account;
@@ -327,7 +329,12 @@ impl Env {
 
 
     fn deploy_with(token_program: &str) -> Env {
-        let mut svm = LiteSVM::new();
+        Env::deploy_in(mainnet_like::svm(), token_program)
+    }
+
+
+
+    fn deploy_in(mut svm: LiteSVM, token_program: &str) -> Env {
         let so = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/deploy/cot_core.so");
         svm.add_program_from_file(to_addr(&cot_core::ID), so)
             .expect("build the program first: target/deploy/cot_core.so");
@@ -432,7 +439,13 @@ impl Env {
 
 
     fn ready_with(token_program: &str) -> Env {
-        let mut env = Env::deploy_with(token_program);
+        Env::ready_in(mainnet_like::svm(), token_program)
+    }
+
+
+
+    fn ready_in(svm: LiteSVM, token_program: &str) -> Env {
+        let mut env = Env::deploy_in(svm, token_program);
         let params = default_params(&env);
         env.initialize(params).expect("initialize");
 
@@ -3345,4 +3358,133 @@ fn sol_auction_executable_leader_cannot_block_outbidding() {
     let logs = env.settle_sol(id, &bob).unwrap();
     assert_eq!(lamports(&env.svm, &t), t0 + 3 * SOL + rent);
     assert_eq!(events::<SolAuctionSettled>(&logs)[0].rest, rent + SOL);
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const CREATE_ACCOUNT_ALLOW_PREFUND: &str = "6sPDzwyARRExKH52LECxcGoqziH8G7SZofwuxi8Ja331";
+
+const PREFUND: u64 = 1_000_000;
+
+
+
+
+fn svm_with_prefund_feature(active: bool) -> LiteSVM {
+    let mut features = LiteSVM::mainnet_feature_set();
+    let id = addr(CREATE_ACCOUNT_ALLOW_PREFUND);
+    if active {
+        features.activate(&id, 0);
+    } else {
+        features.deactivate(&id);
+    }
+    LiteSVM::default()
+        .with_feature_set(features)
+        .with_builtins()
+        .with_lamports(1_000_000 * SOL)
+        .with_sysvars()
+        .with_feature_accounts()
+        .with_default_programs()
+        .with_sigverify(true)
+        .with_blockhash_check(true)
+        .with_precompiles()
+}
+
+
+
+fn prefund(env: &mut Env, target: &Pubkey) {
+    assert!(env.svm.get_account(&to_addr(target)).is_none_or(|a| a.lamports == 0));
+    env.svm.airdrop(&to_addr(target), PREFUND).unwrap();
+    let acc = env.svm.get_account(&to_addr(target)).unwrap();
+    assert_eq!((acc.lamports, acc.owner, acc.data.len()), (PREFUND, addr(SYSTEM_PROGRAM), 0));
+}
+
+fn init_player_ix(wallet: &Pubkey, state: &Pubkey) -> Instruction {
+    ix(
+        cot_core::accounts::InitPlayer { player: *wallet, player_state: *state, system_program: system_pk() },
+        cot_core::instruction::InitPlayer {},
+    )
+}
+
+#[test]
+fn prefunded_pdas_do_not_block_open_sol_auction_or_init_player_with_simd0312() {
+    let mut env = Env::ready_in(svm_with_prefund_feature(true), TOKEN_PROGRAM);
+
+    assert!(env.svm.get_account(&addr(CREATE_ACCOUNT_ALLOW_PREFUND)).is_some());
+
+
+    let id = env.next_auction_id();
+    let esc = auction_pda(id);
+    let wallet = Keypair::new();
+    env.svm.airdrop(&wallet.pubkey(), 10 * SOL).unwrap();
+    let w = pk_of(&wallet);
+    let state = pda(&[PLAYER_SEED, w.as_ref()]);
+    prefund(&mut env, &esc);
+    prefund(&mut env, &state);
+
+
+    assert_eq!(env.open_auction(SOL, 3_600), id);
+    let acc = env.svm.get_account(&to_addr(&esc)).unwrap();
+    assert_eq!(acc.owner, to_addr(&cot_core::ID));
+    assert_eq!(acc.data.len(), 8 + SolAuction::INIT_SPACE);
+    assert!(acc.lamports >= PREFUND && acc.lamports >= env.svm.minimum_balance_for_rent_exemption(acc.data.len()));
+    let a = env.auction(id);
+    assert_eq!((a.min_bid, a.leader, a.leader_amount, a.run_ref), (SOL, Pubkey::default(), 0, RUN_REF));
+    assert_eq!(env.house().next_id, id + 1);
+
+
+    env.send(&[init_player_ix(&w, &state)], &wallet, &[]).expect("init player on a prefunded PDA");
+    let acc = env.svm.get_account(&to_addr(&state)).unwrap();
+    assert_eq!(acc.owner, to_addr(&cot_core::ID));
+    assert_eq!(acc.data.len(), 8 + PlayerState::INIT_SPACE);
+    assert!(acc.lamports >= PREFUND && acc.lamports >= env.svm.minimum_balance_for_rent_exemption(acc.data.len()));
+    let ps: PlayerState = read(&env.svm, &state);
+    assert_eq!(ps.owner, w);
+
+
+    let alice = env.bidder();
+    env.bid(id, &alice, None, SOL).unwrap();
+    assert_eq!(env.auction(id).leader, pk_of(&alice));
+}
+
+
+
+#[test]
+fn prefunded_pdas_block_init_without_simd0312_control() {
+    let mut env = Env::ready_in(svm_with_prefund_feature(false), TOKEN_PROGRAM);
+    assert!(env.svm.get_account(&addr(CREATE_ACCOUNT_ALLOW_PREFUND)).is_none());
+
+    let id = env.next_auction_id();
+    let esc = auction_pda(id);
+    let wallet = Keypair::new();
+    env.svm.airdrop(&wallet.pubkey(), 10 * SOL).unwrap();
+    let w = pk_of(&wallet);
+    let state = pda(&[PLAYER_SEED, w.as_ref()]);
+    prefund(&mut env, &esc);
+    prefund(&mut env, &state);
+
+    let now = env.now();
+    let s = env.settler.insecure_clone();
+    let i = env.open_auction_ix(&pk_of(&s), id, SOL, now, now + 3_600);
+    expect_err(env.send(&[i], &s, &[]), "InvalidInstructionData");
+    expect_err(env.send(&[init_player_ix(&w, &state)], &wallet, &[]), "InvalidInstructionData");
+
+
+    for p in [esc, state] {
+        let acc = env.svm.get_account(&to_addr(&p)).unwrap();
+        assert_eq!((acc.lamports, acc.owner, acc.data.len()), (PREFUND, addr(SYSTEM_PROGRAM), 0));
+    }
 }

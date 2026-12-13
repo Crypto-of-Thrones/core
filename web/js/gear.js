@@ -373,8 +373,10 @@ export function riddenFighter(f, horses) {
 
 export const stakeMark = (n) => (n > 0 ? `<em class="gr-plus" title="${t('gear.mark.stakeTitle', { n }, '+{n} from the Hero Stake')}">+${n}</em>` : '');
 
-export const statSum = (total, trained, gear, mount = 0, stake = 0) => `<b>${total}</b>${trained > 0 || gear > 0 || mount > 0 || stake > 0
-  ? `<small class="st-sum">(${total - trained - gear - mount - stake}${trainedMark(trained)}${gearMark(gear)}${mountMark(mount)}${stakeMark(stake)})</small>` : ''}`;
+export const wallMark = (n) => (n > 0 ? `<em class="gr-plus" title="${t('gear.mark.wallTitle', { n }, '+{n} from the wall')}">+${n}</em>` : '');
+
+export const statSum = (total, trained, gear, mount = 0, stake = 0, wall = 0) => `<b>${total}</b>${trained > 0 || gear > 0 || mount > 0 || stake > 0 || wall > 0
+  ? `<small class="st-sum">(${total - trained - gear - mount - stake - wall}${trainedMark(trained)}${gearMark(gear)}${mountMark(mount)}${stakeMark(stake)}${wallMark(wall)})</small>` : ''}`;
 
 export function heroPower(hero) {
   const d = HEROES[hero.key];

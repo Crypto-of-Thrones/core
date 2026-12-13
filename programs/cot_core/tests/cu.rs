@@ -26,6 +26,8 @@
 
 #![cfg(feature = "test-sbf")]
 
+mod mainnet_like;
+
 use anchor_lang::prelude::Pubkey;
 use anchor_lang::{InstructionData, ToAccountMetas};
 use ed25519_dalek::{Signer as DalekSigner, SigningKey};
@@ -244,7 +246,7 @@ impl Env {
 
 
     fn ready() -> Env {
-        let mut svm = LiteSVM::new();
+        let mut svm = mainnet_like::svm();
         let so = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/deploy/cot_core.so");
         svm.add_program_from_file(to_addr(&cot_core::ID), so)
             .expect("build the program first: target/deploy/cot_core.so");

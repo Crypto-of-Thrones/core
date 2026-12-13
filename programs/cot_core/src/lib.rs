@@ -85,7 +85,7 @@ solana_security_txt::security_txt! {
     policy: "https://cot.gg/security",
     preferred_languages: "pt,en",
     source_code: "https://github.com/Crypto-of-Thrones/core",
-    source_release: "v0.1.15",
+    source_release: "v0.1.16",
     source_revision: "a66503846c142e3d0e140ab2ab5ce9b79bfdfadd",
 
     auditors: "CertiK (audit in progress)"

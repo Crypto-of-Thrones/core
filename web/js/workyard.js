@@ -18,6 +18,9 @@ export const WORKYARD = Object.freeze({
   }),
 });
 
+export const WALL = Object.freeze({ levels: 10, levelWood: 10000, defense: 10 });
+export const WALL_WOOD = WALL.levels * WALL.levelWood;
+
 const HOUR = 3600e3;
 const lvl = (x, max) => (Number.isSafeInteger(x) && x >= 1 && x <= max ? x : 1);
 const count = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
@@ -29,7 +32,7 @@ export function normalizeWorkyard(r, now = 0) {
     const y = src.yards?.[k] && typeof src.yards[k] === 'object' ? src.yards[k] : {};
     yards[k] = { workers: count(y.workers), level: lvl(y.level, WORKYARD.yardMax), at: Number.isFinite(y.at) ? y.at : now, held: count(y.held) };
   }
-  return { castle: lvl(src.castle, WORKYARD.castleMax), stone: count(src.stone), wood: count(src.wood), yards };
+  return { castle: lvl(src.castle, WORKYARD.castleMax), stone: count(src.stone), wood: count(src.wood), wall: Math.min(WALL_WOOD, count(src.wall)), yards };
 }
 
 export const capOf = (castle) => WORKYARD.capBase + lvl(castle, WORKYARD.castleMax);
@@ -101,4 +104,26 @@ export function raiseLevel(r, target, now) {
     r.yards[target].level += 1;
   }
   return { target, from, to: from + 1, stone, wood };
+}
+
+export const wallLevel = (wood) => Math.floor(Math.min(WALL_WOOD, count(wood)) / WALL.levelWood);
+
+export const wallDefense = (rec) => wallLevel(rec?.wall) * WALL.defense;
+
+export function wallFighter(f, rec) {
+  const d = wallDefense(rec);
+  return d ? { ...f, def: f.def + d } : f;
+}
+
+export function wallBlock(r, n) {
+  if (r.wall >= WALL_WOOD) return 'wallDone';
+  if (!Number.isSafeInteger(n) || n < 1 || n > WALL_WOOD - r.wall) return 'wallOver';
+  return r.wood < n ? 'wallShort' : '';
+}
+
+export function buildWall(r, n) {
+  const from = r.wall;
+  r.wood -= n;
+  r.wall += n;
+  return { from, to: r.wall, wood: n };
 }
