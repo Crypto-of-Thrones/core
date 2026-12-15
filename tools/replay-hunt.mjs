@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { auditEntryHash, sha256, toHex, utf8 } from '../web/js/net.js';
-import { deriveOutcome } from '../web/js/drand.js';
+import { DRAW_COUNT_MAX, deriveOutcome, drawCountOk } from '../web/js/drand.js';
 import { PVP } from '../web/js/data.js';
 import { spreadOf, HUNT_MULT } from '../web/js/huntsim.js';
 import { checkHour, ENGINE_V, FORGIVE_REVEAL_UNTIL } from '../web/js/huntengine.js';
@@ -44,7 +44,15 @@ export async function replayInput(x, o = {}) {
     out.entryHash = entry.hash;
   }
   const kind = entry?.kind || data.kind || 'hunt';
-  const u = data.draw?.randomness && data.actionId ? await deriveOutcome(data.draw.randomness, data.actionId, kind, huntCount(kind, refs)) : null;
+  let u = null;
+  if (data.draw?.randomness && data.actionId) {
+    const count = huntCount(kind, refs);
+    if (!drawCountOk(count)) {
+      checks.drops = 'bad';
+      return { ...out, failed: true, ok: false, unchecked: [], why: `draw count ${count} is not an integer from 0 to ${DRAW_COUNT_MAX}` };
+    }
+    u = await deriveOutcome(data.draw.randomness, data.actionId, kind, count);
+  }
   if (refs.fixed === true) {
     checks.spread = refs.mult === HUNT_MULT ? 'ok' : 'bad';
     if (data.draw?.round) out.round = data.draw.round;

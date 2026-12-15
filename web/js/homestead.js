@@ -89,7 +89,8 @@ export function normalizeHomestead(r) {
     if (!HOMESTEAD.batches.includes(j.n) || !Number.isFinite(j.start) || !Number.isFinite(j.end) || j.end < j.start) continue;
     jids.add(j.id);
     jbld[j.bld] = (jbld[j.bld] || 0) + 1;
-    out.jobs.push({ id: j.id, bld: j.bld, recipe: j.recipe, n: j.n, start: j.start, end: j.end });
+    const took = counts(j.used, ['wood', ...CROPS, ...FISH, ...GOODS]);
+    out.jobs.push({ id: j.id, bld: j.bld, recipe: j.recipe, n: j.n, start: j.start, end: j.end, ...(Object.keys(took).length ? { used: took } : {}) });
   }
   out.knext = nextId(r.knext, out.jobs, 'k');
   const m = r.meals && typeof r.meals === 'object' ? r.meals : {};
@@ -345,9 +346,34 @@ export function startCook(r, recipe, n, now) {
   const used = {};
   for (const [k, q] of Object.entries(d.in)) for (const [x, u] of Object.entries(takeStock(r, k, q * n))) used[x] = (used[x] || 0) + u;
   const start = Math.max(now, ...jobsAt(r, d.at).map((j) => j.end));
-  const job = { id: `k${r.knext++}`, bld: d.at, recipe, n, start, end: start + d.minutes * n * 60000 };
+  const job = { id: `k${r.knext++}`, bld: d.at, recipe, n, start, end: start + d.minutes * n * 60000, used };
   r.jobs.push(job);
   return { job, used };
+}
+
+export function cancelBlock(r, jobId, now) {
+  const j = r.jobs.find((x) => x.id === jobId);
+  if (!j?.used) return 'job';
+  if (HOMESTEAD.recipes[j.recipe].paid) return 'paid';
+  return now >= j.end ? 'ready' : '';
+}
+
+export function cancelJob(r, jobId, now) {
+  const i = r.jobs.findIndex((x) => x.id === jobId);
+  if (i < 0) return null;
+  const j = r.jobs.splice(i, 1)[0];
+  for (const [k, u] of Object.entries(j.used)) {
+    if (k === 'wood') r.barn.wood += u;
+    else shelf(r, k)[k] = (shelf(r, k)[k] || 0) + u;
+  }
+  let free = now;
+  for (const x of jobsAt(r, j.bld)) {
+    if (x.start > now) { x.end += free - x.start; x.start = free; }
+    free = Math.max(now, x.end);
+  }
+  const autoOff = autoOwned(r, now) && autoItem(r, j.bld, 0) === j.recipe;
+  if (autoOff) setAutoPlot(r, j.bld, 0, null);
+  return { job: j.id, recipe: j.recipe, n: j.n, back: j.used, ...(autoOff ? { autoOff } : {}) };
 }
 
 export function serveBlock(r, jobId, now) {
@@ -403,6 +429,11 @@ export const SQUIRE_FEED_FROM = Date.UTC(2026, 11, 10, 12);
 export const squireFeedAt = (from) => Number(from) >= SQUIRE_FEED_FROM;
 export const SQUIRE_DISHES = DISHES.slice().sort((a, b) => HOMESTEAD.recipes[a].energy - HOMESTEAD.recipes[b].energy);
 export const squirePantry = (r) => SQUIRE_DISHES.reduce((n, k) => n + Math.max(0, Math.floor(Number(r?.barn?.goods?.[k]) || 0)), 0);
+export function feedAction(h, goods, now, { hunger = false, onFarm = false } = {}) {
+  if (!hunger || !h || h.trial || onFarm || !['work', 'rest', 'idle'].includes(h.status) || hungerLeft(h, now) > 0) return '';
+  if (!SQUIRE_DISHES.some((k) => goods?.[k] > 0)) return 'none';
+  return h.status === 'work' ? 'rest' : 'eat';
+}
 export function squireServe(r, n) {
   const used = {};
   for (let i = 0; i < n; i++) {
@@ -466,7 +497,9 @@ export function autoSetBlock(r, site, slot, item, pass = false, now = Date.now()
   if (!Number.isSafeInteger(slot) || slot < 0 || slot >= SITES[site]) return 'slot';
   if (item === null) return '';
   if (!pass && passPlot(site, slot)) return 'pass';
-  return validItem(site, item) ? '' : 'item';
+  if (!validItem(site, item)) return 'item';
+  if (site === 'field' && HOMESTEAD.crops[item].retired) return 'item';
+  return '';
 }
 
 export function setAutoPlot(r, site, slot, item) {
@@ -508,6 +541,7 @@ export function autoSettle(r, at0, { pass = false } = {}) {
         at = Math.max(x.end, r.auto.at || 0);
       }
       if (!pass && passPlot('field', slot)) break;
+      if (HOMESTEAD.crops[item]?.retired) break;
       const w = autoWorker(r, prev, at, now);
       if (!w || w.at >= autoUntil(r)) break;
       const t = startTask(r, w.worker, 'field', slot, item, w.at);

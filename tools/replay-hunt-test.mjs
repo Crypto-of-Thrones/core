@@ -9,7 +9,7 @@ import { spreadOf, LIVE_FLOOR, HUNT_MULT } from '../web/js/huntsim.js';
 import { auditEntryHash, GENESIS } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
 import { REALM_LIVE } from '../web/js/realmlive.js';
-import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM, MINT_NO_E_UNTIL, MINT_NO_E_AGAIN_FROM, HOLD_FARM, holdStartOf, holdFarmAt } from '../web/js/huntengine.js';
+import { ENGINE_V, LEGACY_CASTLE_BONUS, LEGACY_FARM_DAYS, farmDaysOf, legInput, runLeg, replayHour, checkHour, carryLeg, fightBonus, heroSnap, HERO_FIELDS, liveEarned, liveWar, checkLive, farmDaysKnown, RECORDED_CASTLE_BONUS, RECORDED_FARM_DAYS, huntCutOf, LIVE_FLOOR_UNTIL, FORGIVE_REVEAL_UNTIL, HUNGER_HUNT_FROM, MINT_NO_E_FROM, MINT_NO_E_UNTIL, MINT_NO_E_AGAIN_FROM, CASTLE2_FROM, HOLD_FARM, holdStartOf, holdFarmAt } from '../web/js/huntengine.js';
 import { HUNGER_SLOW_FROM, SQUIRE_FEED_FROM, SQUIRE_DISHES, squirePantry, squireServe } from '../web/js/homestead.js';
 import { replayInput } from './replay-hunt.mjs';
 
@@ -255,6 +255,31 @@ await test('CRY-1041 castleFarm: recorded only with a Squire on the farm per day
   const a = replayHour({ v: ENGINE_V, legs: [rec] });
   assert.ok(a.gross > 0);
   assert.deepEqual(replayHour({ v: ENGINE_V, legs: [JSON.parse(JSON.stringify(rec))] }), a, 'deterministic replay');
+});
+
+await test('CRY-1295 castle2: a second castle in service recorded from CASTLE2_FROM, the higher bonus pays alone, replays alike', () => {
+  const T1 = CASTLE2_FROM;
+  const fed = (x) => ({ ...x, heroes: x.heroes.map((h) => ({ ...h, fedUntil: T1 + 2 * HOUR })) });
+  const opts = { live: false, ...RULES, oilUntil: 0, lots: [], castle2: 4 };
+  const rec = fed(legInput(roster(), T1, T1 + HOUR, opts));
+  assert.deepEqual([rec.castle, rec.castleBonus, rec.castle2, rec.castle2Bonus], [2, CASTLES[2].bonus, 4, CASTLES[4].bonus]);
+  for (const [from, o] of [[T1 - HOUR, opts], [T1, { ...opts, castle2: -1 }], [T1, { ...opts, castle: -1 }]]) {
+    assert.equal('castle2' in legInput(roster(), from, from + HOUR, o), false, 'left out: an older leg, no second, no first');
+  }
+  const pay = (r) => replayHour({ v: ENGINE_V, legs: [r] }).gross;
+  const field = { ...rec, squire: false, squireFarm: undefined, castleFarm: undefined, heroes: rec.heroes.filter((h) => h.status === 'work') };
+  const one = { ...field };
+  delete one.castle2;
+  delete one.castle2Bonus;
+  const want = (100 + CASTLES[4].bonus) / (100 + CASTLES[2].bonus);
+  assert.ok(Math.abs(pay(field) / pay(one) - want) < 1e-9, `${pay(field) / pay(one)} vs ${want}`);
+  const best = { ...one, castle: 4, castleBonus: CASTLES[4].bonus };
+  assert.equal(pay({ ...best, castle2: 2, castle2Bonus: CASTLES[2].bonus }), pay(best), 'a lower second castle adds no farm');
+  assert.equal(pay(JSON.parse(JSON.stringify(rec))), pay(rec), 'deterministic replay');
+  const why = (l) => checkHour({ from: l.from, to: l.to, engine: { v: ENGINE_V, legs: [l] } }, PVP.share).why;
+  assert.notEqual(why(rec), 'castle2');
+  assert.equal(why({ ...rec, from: T1 - HOUR, to: T1 }), 'castle2', 'refused on an older leg');
+  for (const bad of [{ castle2Bonus: 151 }, { castle2Bonus: undefined }, { castle2: 6 }, { castle2: undefined }, { castle: -1 }]) assert.equal(why({ ...rec, ...bad }), 'castle2', JSON.stringify(bad));
 });
 
 await test('CRY-970 shieldFarm: a shield under half farms less on new legs, older legs keep the whole farm', () => {
@@ -668,6 +693,23 @@ await test('ultrareview part 3 (fail-before): an hour with no from or to prints 
   const r = await cli(cut);
   assert.notEqual(r.code, 0);
   assert.match(r.text, /^hour unknown to unknown/m);
+});
+
+await test('VERIFIER-COUNT-CAP: a dropRolls wave index of 1e9 fails at once, deriving nothing', async () => {
+  const { DRAW_COUNT_MAX } = await import('../web/js/drand.js');
+  const data = { kind: 'hunt', actionId: 'h-1', draw: { round: 1, randomness: 'ab'.repeat(32) }, refs: { mult: 1, drops: ['w'], dropRolls: [['w', 'wave', 1e9, []]] } };
+  const t = Date.now();
+  const out = await replayInput(data);
+  assert.ok(Date.now() - t < 1000, `failed in ${Date.now() - t} ms`);
+  assert.equal(out.failed, true);
+  assert.equal(out.ok, false);
+  assert.match(out.why, /draw count 1000000001 is not an integer from 0 to/);
+  await assert.rejects(deriveOutcome('ab'.repeat(32), 'h-1', 'hunt', 1e9 + 1), /deriveOutcome: count 1000000001 is not an integer from 0 to/);
+  await assert.rejects(deriveOutcome('ab'.repeat(32), 'h-1', 'hunt', 1.5), RangeError);
+  assert.equal((await deriveOutcome('ab'.repeat(32), 'h-1', 'hunt', DRAW_COUNT_MAX)).length, DRAW_COUNT_MAX);
+  const small = await replayInput({ ...data, refs: { ...data.refs, dropRolls: [['w', 'wave', 3, []]] } });
+  assert.equal(small.checks.drops, 'bad');
+  assert.notEqual(small.why?.startsWith('draw count'), true);
 });
 
 console.log(`${n} replay-hunt tests passed`);

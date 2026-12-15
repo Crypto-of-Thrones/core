@@ -54,7 +54,7 @@ export function priceRange(value, floor = 0) {
 export const rangeOf = (l) => (l.kind === 'food' ? [1, foodCapOf(l)]
   : l.kind === 'res' ? [1, resCapOf(l)]
   :l.kind === 'horse'
-  ? [l.horse.rarity === HORSE_FUSION.to ? MARKET.horseFloorMythic : MARKET.horseFloor, priceRange(valueOf(l))[1]]
+  ? [l.horse.rarity === HORSE_FUSION.to ? MARKET.horseFloorMythic : MARKET.horseFloor[l.horse.rarity], priceRange(valueOf(l))[1]]
   : l.kind === 'hero' && FLAT_FLOOR.has(HEROES[l.hero.key].rarity) ? [floorOf(l), Math.max(floorOf(l), priceRange(valueOf(l))[1])]
   : l.kind === 'squire' ? [squireFloorOf(l.shop), Math.max(squireFloorOf(l.shop), MARKET.squireTop)]
   : gearFloorOf(l) ? [gearFloorOf(l), Math.max(gearFloorOf(l), priceRange(valueOf(l))[1])]

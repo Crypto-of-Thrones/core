@@ -112,16 +112,17 @@ async function rpcCall(o, method, params) {
   });
   const j = await res.json();
   if (j?.error) throw Object.assign(new Error(`rpc ${method}: ${j.error.message || 'error'}`), { code: j.error.code });
+  if (res.ok === false && j?.result == null) throw new Error(`rpc ${method}: HTTP ${res.status}`);
   return j?.result ?? null;
 }
 
-const txOf = (o, sig) => rpcCall(o, 'getTransaction', [sig, { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 1 }]);
+const txOf = (o, sig) => rpcCall(o, 'getTransaction', [sig, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
 const TX_VERSION_UNSUPPORTED = -32015;
 
 async function findPaid(o, wallet, ts, match) {
   let before;
   for (let page = 0; page < SCAN_PAGES; page++) {
-    const list = await rpcCall(o, 'getSignaturesForAddress', [wallet, { commitment: 'confirmed', limit: 1000, ...(before ? { before } : {}) }]);
+    const list = await rpcCall(o, 'getSignaturesForAddress', [wallet, { commitment: 'finalized', limit: 1000, ...(before ? { before } : {}) }]);
     if (!Array.isArray(list)) throw new Error('rpc: bad signature list');
     for (const s of list) {
       before = s.signature;

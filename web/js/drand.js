@@ -126,7 +126,11 @@ export async function drawBlock(randomness, id, context, block = 0, key = null) 
   return new Uint8Array(await crypto.subtle.sign('HMAC', k, msg));
 }
 
+export const DRAW_COUNT_MAX = 100_000;
+export const drawCountOk = (n) => Number.isSafeInteger(n) && n >= 0 && n <= DRAW_COUNT_MAX;
+
 export async function deriveOutcome(randomness, id, context, count = 8) {
+  if (!drawCountOk(count)) throw new RangeError(`deriveOutcome: count ${String(count)} is not an integer from 0 to ${DRAW_COUNT_MAX}`);
   const key = await hmacKey(randomness);
   const out = [];
   for (let b = 0; out.length < count; b++) out.push(...uniforms(await drawBlock(randomness, id, context, b, key)));

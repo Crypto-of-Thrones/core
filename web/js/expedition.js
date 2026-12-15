@@ -10,6 +10,23 @@ export const routeOf = (key) => EXPEDITION.routes.find((r) => r.key === key) || 
 
 export const boatOf = (tier) => EXPEDITION.boats[tier] || null;
 
+export const boatCount = (boats, tier) => (Array.isArray(boats) ? boats.filter((x) => x === tier).length : 0);
+
+export const sortBoats = (boats) => TIERS.flatMap((t) => (boats || []).filter((x) => x === t));
+
+export const addBoat = (boats, tier) => sortBoats([...(boats || []), tier]);
+
+export const berthKey = (tier, berth = 1) => (berth > 1 ? `${tier}:${berth}` : tier);
+
+export function portBerths(boats, e, tier, now = Date.now()) {
+  const out = [];
+  for (let berth = 1; berth <= boatCount(boats, tier); berth++) {
+    if ((e?.voyages || []).some((v) => v.boat === tier && (v.berth || 1) === berth)) continue;
+    out.push({ berth, rest: boatRestLeft(e?.rest, berthKey(tier, berth), now) });
+  }
+  return out.sort((a, b) => a.rest - b.rest || a.berth - b.berth);
+}
+
 export const voyageMs = (route, tier) => Math.round(route.hours * boatOf(tier).speed * 3600e3);
 
 export const gemArt = (gem) => `gems/${gem}.png`;
@@ -27,15 +44,16 @@ const count = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n
 export function normalizeExpedition(e, restore = () => {}) {
   const out = freshExpedition();
   if (!e || typeof e !== 'object') return out;
-  if (Array.isArray(e.boats)) out.boats = TIERS.filter((t) => e.boats.includes(t));
+  if (Array.isArray(e.boats)) out.boats = sortBoats(e.boats);
   if (Array.isArray(e.voyages)) {
     for (const v of e.voyages) {
       const party = Array.isArray(v?.party) ? v.party.filter((x) => x && HEROES[x.key]) : [];
-      const ok = v && routeOf(v.route) && out.boats.includes(v.boat) && !out.voyages.some((w) => w.boat === v.boat)
+      const berth = Number.isSafeInteger(v?.berth) && v.berth > 1 ? v.berth : 1;
+      const ok = v && routeOf(v.route) && berth <= boatCount(out.boats, v.boat) && !out.voyages.some((w) => w.boat === v.boat && (w.berth || 1) === berth)
         && Number.isFinite(v.start) && Number.isFinite(v.end) && v.end >= v.start && party.length && party.length <= boatOf(v.boat).crew;
       if (!ok) { if (party.length) restore(party); continue; }
       const due = Number.isFinite(v.due) && v.due >= v.end ? { due: v.due } : {};
-      out.voyages.push({ id: String(v.id), boat: v.boat, route: v.route, start: v.start, end: v.end, ...due, seed: v.seed == null ? null : Number(v.seed) >>> 0, power: count(v.power), party });
+      out.voyages.push({ id: String(v.id), boat: v.boat, ...(berth > 1 ? { berth } : {}), route: v.route, start: v.start, end: v.end, ...due, seed: v.seed == null ? null : Number(v.seed) >>> 0, power: count(v.power), party });
     }
   }
   for (const g of GEM_KEYS) { out.gems[g] = count(e.gems?.[g]); out.found[g] = count(e.found?.[g]); }
@@ -188,4 +206,6 @@ export function speedupPrice(v, now = Date.now()) {
   return Math.ceil(Math.max(left, minShare) * full);
 }
 
-const restOf = (r) => Object.fromEntries(TIERS.filter((t) => Number.isFinite(r?.[t]) && r[t] > 0).map((t) => [t, r[t]]));
+const restKeyOk = (k) => { const [t, n, more] = k.split(':'); return TIERS.includes(t) && more === undefined && (n === undefined || /^([2-9]|[1-9]\d+)$/.test(n)); };
+
+const restOf = (r) => Object.fromEntries(Object.entries(r || {}).filter(([k, at]) => restKeyOk(k) && Number.isFinite(at) && at > 0));

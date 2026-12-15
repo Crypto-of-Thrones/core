@@ -294,6 +294,7 @@ export const prizeCount = (list) => list.filter((x) => x.entry === 'prize').leng
 
 export function fightOutcome(list, u, { n, at, boss, rewardPool }) {
   const hp = vigilHp(n, at, boss, prizeCount(list));
+  if (at >= VIGIL_FIGHT5_FROM) return fightOutcome5(list, u, { at, hp, rewardPool });
   const rows = list.map((x, i) => ({
     acct: x.acct, entry: x.entry, rarity: x.rarity, dmg: Math.round(x.dps * RAID.time * vigilLuck(u[i])), rank: 0, of: 0, prize: 0, pool: 0, box: null,
   }));
@@ -318,6 +319,71 @@ export function fightOutcome(list, u, { n, at, boss, rewardPool }) {
     });
   }
   return { hp, total, killed, pools, rows };
+}
+
+export const VIGIL_FIGHT5_FROM = Date.UTC(2026, 11, 17);
+
+export const VIGIL5 = { fall: [0.75, 1.5], bitePct: 12, ragePct: 30, rageAt: [0.25, 0.6] };
+
+export function vigilFalls(list, u, hp) {
+  const top = list.reduce((m, x) => Math.max(m, x.dps), 0);
+  const speed = list.reduce((s, x, i) => s + (x.entry === 'prize' ? x.dps * vigilLuck(u[i]) : 0), 0);
+  const due = speed > 0 ? Math.min(RAID.time, hp / speed) : RAID.time;
+  const rage = list.length > 0 && seeded(`vigil5-rage:${u.join(',')}`)() * 100 < VIGIL5.ragePct;
+  const falls = list.map((x, i) => {
+    const rng = seeded(`vigil5:${i}:${u[i]}`);
+    const r = rng();
+    const bite = rng();
+    const when = rng();
+    if (rage) return due * (VIGIL5.rageAt[0] + when * (VIGIL5.rageAt[1] - VIGIL5.rageAt[0]));
+    const s = top > 0 ? x.dps / top : 0;
+    let t = due * (VIGIL5.fall[0] + VIGIL5.fall[1] * s) * (0.7 + 0.6 * r);
+    if (bite * 100 < VIGIL5.bitePct) t = Math.min(t, due * when);
+    return t < RAID.time ? t : Infinity;
+  });
+  return { rage, due, falls };
+}
+
+function fightOutcome5(list, u, { at, hp, rewardPool }) {
+  const { rage, falls } = vigilFalls(list, u, hp);
+  const rate = list.map((x, i) => x.dps * vigilLuck(u[i]));
+  const prize = list.map((x, i) => i).filter((i) => list[i].entry === 'prize');
+  let end = RAID.time;
+  let killed = false;
+  if (!rage && prize.length) {
+    const marks = [...new Set(prize.map((i) => Math.min(falls[i], RAID.time)))].sort((a, b) => a - b);
+    let t0 = 0;
+    let done = 0;
+    for (const t1 of marks) {
+      const speed = prize.reduce((s, i) => s + (falls[i] > t0 ? rate[i] : 0), 0);
+      if (speed > 0 && done + speed * (t1 - t0) >= hp) { end = t0 + (hp - done) / speed; killed = true; break; }
+      done += speed * (t1 - t0);
+      t0 = t1;
+    }
+  }
+  const rows = list.map((x, i) => ({
+    acct: x.acct, entry: x.entry, rarity: x.rarity, dmg: Math.round(rate[i] * Math.min(falls[i], end)), rank: 0, of: 0, prize: 0, pool: 0, box: null,
+    fell: falls[i] <= end ? Math.round(falls[i] * 10) / 10 : null,
+  }));
+  const total = rows.reduce((s, r) => s + (r.entry === 'prize' ? r.dmg : 0), 0);
+  const real = {};
+  list.forEach((x, i) => {
+    if (rows[i].entry !== 'prize') return;
+    const c = (real[x.rarity] ||= { entrants: 0, paid: 0, payers: 0 });
+    c.entrants += 1;
+    c.paid += x.paid || 0;
+    if (fillsPool(x, at)) c.payers += 1;
+  });
+  const pools = prizePools('server', rewardPool, { rewardScale: killed ? 1 : RAID.fallback, real });
+  for (const r of Object.keys(real)) {
+    const bracket = rows.filter((x) => x.entry === 'prize' && x.rarity === r)
+      .sort((a, b) => b.dmg - a.dmg || (a.acct < b.acct ? -1 : a.acct > b.acct ? 1 : 0));
+    const standing = bracket.filter((x) => x.fell == null);
+    const prizes = splitPool(pools[r].pool, standing.length);
+    bracket.forEach((x, i) => Object.assign(x, { rank: i + 1, of: bracket.length, pool: pools[r].pool }));
+    standing.forEach((x, i) => Object.assign(x, { prize: prizes[i] || 0, box: vigilBox(i + 1, killed, at) }));
+  }
+  return { hp, total, killed, rage, pools, rows };
 }
 
 export const BOSSES = [

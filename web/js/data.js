@@ -77,7 +77,7 @@ export const PASS = {
   missions: [
     { key: 'login', pts: 10, icon: 'castle', label: t('data.pass.login.label', null, 'Log in'), hint: t('data.pass.login.hint', null, 'Open the game today.') },
     { key: 'hunt', pts: 15, icon: 'sword', label: t('data.pass.hunt.label', null, 'Join the hunt'), hint: t('data.pass.hunt.hint', null, 'Send a mercenary to the hunt.') },
-    { key: 'discord', pts: 20, icon: 'users', label: t('data.pass.discord.label', null, 'Discord chat'), hint: t('data.pass.discord.hint', null, 'Talk on the Discord server.') },
+    { key: 'discord', pts: 20, icon: 'users', label: t('data.pass.discord.label', null, 'Discord check-in'), hint: t('data.pass.discord.hint', null, 'Check in daily on the Discord server.') },
     { key: 'wave', pts: 15, icon: 'map', label: t('data.pass.wave.label', null, 'Clear a wave'), hint: t('data.pass.wave.hint', null, 'Win a Hunt wave today.') },
     { key: 'spin', pts: 20, icon: 'star', label: t('data.pass.spin.label', null, 'Spin the wheel'), hint: t('data.pass.spin.hint', null, 'Use your free daily wheel spin in Claims.') },
     { key: 'share', pts: 20, icon: 'trophy', label: t('data.pass.share.label', null, 'Share a feat'), hint: t('data.pass.share.hint', null, 'Share any achievement with your invite link.') },
@@ -449,6 +449,12 @@ export const CASTLES = [
 ];
 export const OUTSIDE_REST = 0.5;
 export const castleFarmMult = (c) => 1 + (c ? c.bonus : 0) / 100;
+export const CASTLE_MERGE = Object.freeze({ from: Object.freeze([0, 1]), to: 2 });
+export const castleMergeReady = (owned) => CASTLE_MERGE.from.every((i) => owned?.[i] > 0);
+export function mergeCastleCopies(owned) {
+  for (const i of CASTLE_MERGE.from) owned[i]--;
+  owned[CASTLE_MERGE.to]++;
+}
 
 export const SHIELD_BASE = { common: 300, uncommon: 400, rare: 500, epic: 600, legendary: 750, mythic: 900 };
 export const SHIELD_PER_LEVEL = 0.05;
@@ -886,7 +892,7 @@ export const MARKET = {
   maxPrice: 5,
   heroFloor: { epic: 30000, legendary: 50000, mythic: 100000 },
   heroFloorMint: { epic: 3000, legendary: 5000, mythic: 10000 },
-  horseFloor: 500,
+  horseFloor: { common: 500, uncommon: 1000, rare: 2000, epic: 3000, legendary: 5000 },
   horseFloorMythic: 50000,
   gearFloor: { common: 200, uncommon: 400, rare: 600, epic: 800, legendary: 1000, mythic: 1200 },
   jewelFloor: {

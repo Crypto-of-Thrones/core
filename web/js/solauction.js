@@ -63,11 +63,15 @@ const HEX32 = /^[0-9a-f]{64}$/;
 const plain = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const emptyDelta = (d) => d === undefined || (plain(d) && Object.values(d).every((v) => !v));
 
+const solDeltaOk = (kind, r, d) => (kind === 'auctionMint' && r.item !== undefined && r.fallback !== undefined
+  ? d === undefined || (plain(d) && Object.entries(d).every(([k, v]) => !v || (k === 'warBal' && v > 0)))
+  : emptyDelta(d));
+
 export async function solEntryWhy(kind, d) {
   const r = d?.refs;
   if (!plain(r) || r.sol !== true) return 'refs';
   if (kind !== 'auctionMint' || r.locked) {
-    if (!emptyDelta(d.delta)) return 'amount';
+    if (!solDeltaOk(kind, r, d.delta)) return 'amount';
   }
   if (typeof r.run !== 'string' || !HEX32.test(r.runRef || '') || !Number.isSafeInteger(r.auction) || r.auction < 0) return 'refs';
   if ((await runRefOf(r.run)) !== r.runRef) return 'runRef';
@@ -94,8 +98,7 @@ export async function solEntryWhy(kind, d) {
     }
     if (!SIG_RE.test(String(d.chain?.sig || ''))) return 'refs';
     if (d.chain.lamports !== r.bid) return 'amount';
-    const delta = plain(d.delta) ? d.delta : {};
-    return Object.values(delta).some((v) => v) ? 'amount' : '';
+    return solDeltaOk(kind, r, plain(d.delta) ? d.delta : {}) ? '' : 'amount';
   }
   return 'refs';
 }
@@ -120,6 +123,26 @@ export function solEventWallets(events) {
 
 export const solEntrySig = (kind, d) => (kind === 'auctionMint' && d?.refs?.locked === false ? d?.chain?.sig : d?.refs?.sig);
 
+export const AUCTION_MINT_KIND_CODE = 56;
+
+function lotKeyItem(key) {
+  const m = /^(?:gear:([a-z]{1,12}):([a-z]{1,12})|horse:([a-z]{1,12})|boat:([a-z]{1,12})|castle:([1-9])|(squire))$/.exec(key);
+  if (!m) return null;
+  if (m[1]) return { kind: 'gear', slot: m[1], rarity: m[2] };
+  if (m[3]) return { kind: 'horse', rarity: m[3] };
+  if (m[4]) return { kind: 'boat', tier: m[4] };
+  if (m[5]) return { kind: 'castle', tier: Number(m[5]) };
+  return { kind: 'squire' };
+}
+
+function solLotOk(r) {
+  const at = typeof r.run === 'string' ? r.run.lastIndexOf('@') : -1;
+  if (at < 1 || r.hero !== r.run.slice(0, at).replace(/_/g, ':')) return false;
+  const it = lotKeyItem(r.hero);
+  if (!it) return r.item === undefined;
+  return plain(r.item) && Object.keys(r.item).length === Object.keys(it).length && Object.entries(it).every(([k, v]) => r.item[k] === v);
+}
+
 export function solEventsWhy(kind, d, events, wallet, openedRunRef) {
   const r = d?.refs || {};
   if (typeof openedRunRef !== 'string' || openedRunRef !== r.runRef) return 'runRef';
@@ -137,6 +160,7 @@ export function solEventsWhy(kind, d, events, wallet, openedRunRef) {
     if (r.reason === 'lapsed' && !of('SolAuctionExpired').some((e) => e.data.forfeit === String(r.forfeit) && e.data.amount === String(r.bid))) return 'event';
     return '';
   }
+  if (kind === 'auctionMint' && !solLotOk(r)) return 'lot';
   if (kind === 'auctionMint' && r.locked) {
     return of('SolAuctionSettled').some((e) => e.data.winner === wallet && e.data.amount === String(r.lamports)) ? '' : 'event';
   }
@@ -144,7 +168,7 @@ export function solEventsWhy(kind, d, events, wallet, openedRunRef) {
     const seq = d.chain?.orderSeq;
     if (!Number.isSafeInteger(seq) || seq < 0) return 'event';
     return (events || []).some((e) => e?.name === 'SolPaid' && e.data?.player === wallet && e.data.lamports === String(r.bid)
-      && e.data.order_seq === String(seq)) ? '' : 'event';
+      && e.data.order_seq === String(seq) && e.data.kind === AUCTION_MINT_KIND_CODE) ? '' : 'event';
   }
   return 'event';
 }

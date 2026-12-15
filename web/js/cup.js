@@ -2,6 +2,7 @@ import { battle, pvpBracket } from './pvprules.js';
 import { RARITIES } from './data.js';
 import { drawRound } from './drand.js';
 import { sha256, toHex, utf8 } from './net.js';
+import { horseDef } from './horses.js';
 
 export const cupDivision = (rarity) => pvpBracket(rarity);
 
@@ -156,6 +157,7 @@ export const cupBlock = (rec, now) => (cupsToday(rec, now) >= CUP.perDay ? 'cupL
 
 export const CUP_WEEK = Object.freeze({
   closeHour: 22,
+  settleMs: 10e3,
   slackMs: 120e3,
   voidMs: 6 * 3600e3,
   fill: 8,
@@ -190,8 +192,21 @@ export const cupWeekId = (week, division) => `tc-${week}-${division}`;
 
 export const weekOk = (w) => Number.isSafeInteger(w) && w >= 1;
 
+export const CUP_HORSE_WEEK = 2971;
+
+export const cupHorseOk = (h) => h === '' || (typeof h === 'string' && !!horseDef(h));
+
+export function cupCloseHero(e, was, horse) {
+  if (!cupHorseOk(was) || !cupHorseOk(horse)) return null;
+  const [off, on] = [horseDef(was), horseDef(horse)];
+  const out = { ...e, atk: e.atk - (off?.atk || 0) + (on?.atk || 0), def: e.def - (off?.def || 0) + (on?.def || 0), horse, was };
+  return fighterOk(out) ? out : null;
+}
+
+const rowHorses = (e) => (cupHorseOk(e.horse) && cupHorseOk(e.was) ? { horse: e.horse, was: e.was } : {});
+
 export const sealedCup = (list) => list
-  .map((e) => ({ id: String(e.id), name: String(e.name ?? ''), atk: e.atk, def: e.def, hp: e.hp, ...(e.npc ? { npc: true } : {}) }))
+  .map((e) => ({ id: String(e.id), name: String(e.name ?? ''), atk: e.atk, def: e.def, hp: e.hp, ...(e.npc ? { npc: true } : {}), ...rowHorses(e) }))
   .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
 export async function cupWeekSeal({ week, division, round, chain, field }) {
@@ -199,7 +214,7 @@ export async function cupWeekSeal({ week, division, round, chain, field }) {
 }
 
 export function cupWeekField(entries, { dev = false, week = 0 } = {}) {
-  const lords = entries.map((e) => ({ id: e.id, name: String(e.name ?? '').slice(0, CUP_WEEK.nameMax), ...heroStats(e) }));
+  const lords = entries.map((e) => ({ id: e.id, name: String(e.name ?? '').slice(0, CUP_WEEK.nameMax), ...heroStats(e), ...rowHorses(e) }));
   if (dev && lords.length) {
     const avg = (k) => lords.reduce((s, e) => s + e[k], 0) / lords.length;
     const base = { atk: avg('atk'), def: avg('def'), hp: avg('hp') };

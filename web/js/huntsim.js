@@ -85,6 +85,19 @@ export function heroPowerOf(hero) {
   return Math.round((d.stats.pow * 3 + d.stats.spd + d.stats.sta * 2 + d.stats.bmb * 4 + d.stats.rng * 4) * RARITIES[d.rarity].mult * (1 + (hero.level - 1) * 0.1));
 }
 
+export function castlesAsOne(a, b = null) {
+  if (!a || !b) return a || b || null;
+  const parts = a.rest >= b.rest ? [a, b] : [b, a];
+  return { ...a, name: `${a.name} + ${b.name}`, slots: a.slots + b.slots, bonus: Math.max(a.bonus, b.bonus), rest: parts[0].rest, parts };
+}
+
+export function castleSeats(heroes, castle, rank = () => 0) {
+  if (!castle?.parts) return null;
+  const [fast, slow] = castle.parts;
+  const guests = heroes.filter((x) => x.status === 'rest' && x.castle).sort((x, y) => rank(y) - rank(x));
+  return new Map(guests.map((x, i) => [x.id, i < fast.slots ? fast.rest : slow.rest]));
+}
+
 export function restRateOf(hero, castle, keep = false) {
   const base = (hero.castle && castle ? castle.rest : OUTSIDE_REST) + (hero.battery ? BATTERY.bonus : 0);
   return base * (keep ? 1.2 : 1);
@@ -143,11 +156,12 @@ export function restStep(heroes, dt, { castle = null, autoSend = true, keep = fa
       .sort((a, b) => a.energy / maxEnergyOf(a) - b.energy / maxEnergyOf(b));
     for (const x of tired.slice(0, slots - inside)) x.castle = true;
   }
+  const seats = castleSeats(heroes, castle, castleRank || undefined);
   for (const x of heroes) {
     if (x.status !== 'rest') continue;
     const max = maxEnergyOf(x);
     const fed = restGainSec(x, hunger, now, dt, slow);
-    if (fed > 0) x.energy = Math.min(max, x.energy + (fed / 60) * restRateOf(x, castle, keep));
+    if (fed > 0) x.energy = Math.min(max, x.energy + (fed / 60) * restRateOf(x, seats?.has(x.id) ? { rest: seats.get(x.id) } : castle, keep));
     if (x.energy >= max && !x.hold) {
       x.status = 'idle';
       x.castle = false;

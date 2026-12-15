@@ -36,9 +36,15 @@ const BOSS_RULES = {
   killMin: 60,
   killCut: 0.85,
   hitPct: 0.00022,
+  hitPct4: 0.000264,
   armor2: 150,
   killMin3: 65,
   fleePct: 20,
+  fleeHp: [0.05, 0.25],
+  wipePct: 30,
+  rageHit: 4,
+  bitePct: 2,
+  biteShare: 0.6,
   roomMin: 5,
   guestEvery: 30,
   lone: 1,
@@ -325,8 +331,9 @@ export function roomScore(tiers, tier) {
 }
 
 export function hurtOf(hero, s, mult, roll, v2 = false) {
+  const pct = v2 === true ? WORLD_BOSS.hitPct : v2;
   const base = v2
-    ? hero.hp * WORLD_BOSS.hitPct * mult * s * (WORLD_BOSS.armor2 / (WORLD_BOSS.armor2 + hero.def))
+    ? hero.hp * pct * mult * s * (WORLD_BOSS.armor2 / (WORLD_BOSS.armor2 + hero.def))
     : WORLD_BOSS.hit * mult * s * Math.sqrt(hero.hp / WORLD_BOSS.hurtRef) * (WORLD_BOSS.armor / (WORLD_BOSS.armor + hero.def));
   return Math.min(hero.hp * WORLD_BOSS.hurtCap, base * (0.8 + roll * 0.4));
 }
@@ -339,11 +346,21 @@ export const WB_FIGHT3_FROM = Date.UTC(2026, 11, 12);
 
 export const fight3 = (w) => !!w && w.start >= WB_FIGHT3_FROM && regSteps(w) > 0;
 
-export function sizeBoss(heroes, steps) {
+export const WB_FIGHT4_FROM = Date.UTC(2026, 11, 17);
+
+export const hitPctOf = (w) => (!!w && w.start >= WB_FIGHT4_FROM ? WORLD_BOSS.hitPct4 : WORLD_BOSS.hitPct);
+
+export const prizeRows = (w, rows) => (!!w && w.start >= WB_FIGHT4_FROM ? rows.filter((l) => l.alive > 0) : rows);
+
+export const WB_FIGHT5_FROM = Date.UTC(2026, 11, 17);
+
+export const fight5 = (w) => fight3(w) && w.start >= WB_FIGHT5_FROM;
+
+export function sizeBoss(heroes, steps, pct = WORLD_BOSS.hitPct) {
   const S = WORLD_BOSS.step;
   const target = Math.max(1, Math.min(Math.round((WORLD_BOSS.killMin3 * 60) / S), Math.round(steps * WORLD_BOSS.killCut)));
   const floor = Math.min(Math.round((WORLD_BOSS.killMin * 60) / S), target - 1);
-  const field = heroes.map((x) => ({ atk: x.atk * WORLD_BOSS.dps * S, loss: (hurtOf(x, S, 1, 0.5, true) / x.hp) * 1.05 })).sort((a, b) => b.loss - a.loss || b.atk - a.atk);
+  const field = heroes.map((x) => ({ atk: x.atk * WORLD_BOSS.dps * S, loss: (hurtOf(x, S, 1, 0.5, pct) / x.hp) * 1.05 })).sort((a, b) => b.loss - a.loss || b.atk - a.atk);
   const all = field.reduce((t, x) => t + x.atk, 0);
   const killedAt = (max, hit) => {
     let hp = max;
@@ -381,11 +398,12 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
   const hosts = rivals ? rivalHosts(w, field) : new Map();
   const max = maxHp ?? bossHp(w);
   const reg = regSteps(w);
-  const v2 = fight2(w);
+  const v2 = fight2(w) && hitPctOf(w);
   const v3 = !!book && fight3(w);
+  const v5 = v3 && fight5(w);
   const newRoom = (kind = 'public', extra = {}) => ({ alive: 0, lords: new Set(), tiers: TIERS.map(() => 0), kind, code: null, host: null, created: 0, startAt: kind === 'public' && reg ? reg : null, started: kind === 'public' && !reg, cancelled: false, expired: false, size: 0, hard: 1, pending: [], blocked: new Set(), ...extra });
   const f = {
-    step: 0, hp: max, max, phase: 0, killStep: null, fledStep: null, last: null, fees: 0, sized: v3 ? 0 : null,
+    step: 0, hp: max, max, phase: 0, killStep: null, fledStep: null, last: null, fees: 0, sized: v3 ? 0 : null, rage: null, fleeAt: null,
     booked: !!book, feesBooked: 0, feeBooked: 0,
     rooms: Array.from({ length: WORLD_BOSS.rooms }, () => newRoom()),
     lords: new Map(), heroes: new Map(), waiting: [], dealt: [0], sum: 0,
@@ -555,7 +573,7 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
   const resize = () => {
     f.sized = f.heroes.size;
     if (!f.sized) { f.hp = f.max = max; return; }
-    const b = sizeBoss([...f.heroes.values()], stepsOf(w) - reg);
+    const b = sizeBoss([...f.heroes.values()], stepsOf(w) - reg, v2);
     f.hp = f.max = b.hp;
     hitMul = b.hit;
   };
@@ -614,10 +632,26 @@ export function createFight(w, joins = [], maxHp = null, { rivals = true, room =
     f.phase = phaseOf(f.hp, f.max);
     if (f.killStep != null) return;
     const end = WORLD_BOSS.phases.length - 1;
-    if (v3 && f.phase === end && before < end && seeded(`wb-flee:${book.seeds[f.step]}:${f.step}`)() * 100 < WORLD_BOSS.fleePct) { f.fledStep = f.step + 1; return; }
+    if (v3 && !f.rage && f.phase === end && before < end) {
+      const flee = seeded(`wb-flee:${book.seeds[f.step]}:${f.step}`);
+      if (flee() * 100 < WORLD_BOSS.fleePct) {
+        if (!v5) { f.fledStep = f.step + 1; return; }
+        const [lo, hi] = WORLD_BOSS.fleeHp;
+        f.fleeAt = f.max * (lo + flee() * (hi - lo));
+      }
+    }
+    if (f.fleeAt != null && f.hp <= f.fleeAt) { f.fledStep = f.step + 1; return; }
+    if (v5 && f.rage == null && f.step >= reg) f.rage = seeded(`wb-rage:${book.seeds[f.step]}:${f.step}`)() * 100 < WORLD_BOSS.wipePct;
+    let bitten = null;
+    if (v5 && live.length) {
+      const bite = seeded(`wb-bite:${book.seeds[f.step]}:${f.step}`);
+      if (bite() * 100 < WORLD_BOSS.bitePct) bitten = live[Math.floor(bite() * live.length)];
+    }
     for (let i = live.length - 1; i >= 0; i--) {
       const hero = live[i];
-      const hurt = hurtOf(hero, s, hitMult * hitMul * f.rooms[hero.room].hard, rng(), v2);
+      const mult = hitMult * hitMul * f.rooms[hero.room].hard;
+      let hurt = f.rage ? hero.hp * hitPctOf(w) * WORLD_BOSS.rageHit * mult * s * (0.8 + rng() * 0.4) : hurtOf(hero, s, mult, rng(), v2);
+      if (hero === bitten) hurt += hero.hp * WORLD_BOSS.biteShare;
       hero.hurt = Math.min(hurt, hero.hp - hero.taken);
       hero.taken += hurt;
       if (hero.taken < hero.hp) continue;
@@ -724,15 +758,18 @@ export function eventPot(w, f, fund = null) {
   const fees = f.feeBooked + (f.fees - f.feesBooked) * WORLD_BOSS.roomFee;
   const paid = counted.reduce((t, l) => t + (l.entry ?? WORLD_BOSS.entry), 0) + fees;
   const toPot = Math.floor((paid * WORLD_BOSS.potPct) / 100);
+  const fixed = w.start >= WB_PRIZE_FROM;
   const cap = w.start >= WB_POOL_CAP_FROM ? WB_POOL_CAP : Infinity;
-  const share = Math.min(events, cap);
+  const share = fixed ? Math.min(base, WB_PRIZE) : Math.min(events, cap);
   const pool = share + toPot;
-  const bonus = f.killStep != null ? Math.min(Math.floor((pool * WORLD_BOSS.killBonusPct) / 100), cap - share) : 0;
+  const bonus = !fixed && f.killStep != null ? Math.min(Math.floor((pool * WORLD_BOSS.killBonusPct) / 100), cap - share) : 0;
   return { fund: base, events: share, entries, rooms: f.fees, paid, toPot, burned: paid - toPot, pool, bonus, total: pool + bonus };
 }
 
 export const WB_POOL_CAP = 10000;
 export const WB_POOL_CAP_FROM = Date.UTC(2026, 11, 5);
+export const WB_PRIZE = 100000;
+export const WB_PRIZE_FROM = Date.UTC(2026, 11, 13, 0, 30);
 
 export const medalCuts = (n) => ({ gold: Math.max(1, Math.ceil((n * WORLD_BOSS.goldPct) / 100)), silver: Math.max(1, Math.ceil((n * WORLD_BOSS.silverPct) / 100)) });
 
@@ -757,14 +794,19 @@ export function looksOf(ranking, bossId) {
 export function fightResult(w, f, fund = null) {
   const pot = eventPot(w, f, fund);
   const rows = [...f.lords.values()].filter((l) => l.dmg > 0).sort((a, b) => b.dmg - a.dmg);
-  const prizes = splitPrize(pot.total, rows);
+  const winners = prizeRows(w, rows);
+  const prizes = splitPrize(pot.total, winners);
   const killed = f.killStep != null;
   const killOnly = fight3(w);
-  const boxes = boxesOf(rows, killed, f.last, killOnly);
+  const boxes = boxesOf(winners, killed, f.last, killOnly);
   const boss = bossById(w.boss) || WORLD_BOSS;
-  const medals = medalsOf(rows, killed, medalBossOf(boss));
-  const looks = killOnly && !killed ? rows.map(() => []) : looksOf(rows, boss.id);
-  const ranking = rows.map((l, i) => ({ name: l.name, dmg: Math.round(l.dmg), prize: prizes.get(l.name) || 0, boxes: boxes[i], medals: medals[i], looks: looks[i], me: l.me }));
+  const medals = medalsOf(winners, killed, medalBossOf(boss));
+  const looks = killOnly && !killed ? winners.map(() => []) : looksOf(winners, boss.id);
+  const at = new Map(winners.map((l, i) => [l.name, i]));
+  const ranking = rows.map((l) => {
+    const i = at.get(l.name);
+    return { name: l.name, dmg: Math.round(l.dmg), prize: prizes.get(l.name) || 0, boxes: i == null ? [] : boxes[i], medals: i == null ? [] : medals[i], looks: i == null ? [] : looks[i], me: l.me };
+  });
   return { killed, last: f.last, pool: pot.total, fund: pot.fund, pot, ranking, mine: ranking.find((r) => r.me) || null };
 }
 

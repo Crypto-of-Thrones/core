@@ -1,5 +1,5 @@
 import { GENESIS, verifyAuditChain, sha256, toHex, utf8, concat, fromHex, REALM_PRIVATE_KIND, showsMask } from './net.js';
-import { QUICKNET, deriveOutcome, fetchRound, roundAt, roundTime, verifyRound, drawRound, actionRound } from './drand.js';
+import { DRAW_COUNT_MAX, drawCountOk, QUICKNET, deriveOutcome, fetchRound, roundAt, roundTime, verifyRound, drawRound, actionRound } from './drand.js';
 import { HORSE_BREED_FEE } from './data.js';
 import { BATTERY, PVP, JOUST, JOUST_BASE, DRAGON_DRAW, HERO_BOX, dragonDrawId, dragonKindAt, summonCost, FUSION, MINT_TIER, mintCost, mintPrice } from './data.js';
 import { roundCot, spendBase, PRICE_FACTOR } from './realmlive.js';
@@ -13,6 +13,7 @@ import { pickSplit } from './pvprules.js';
 import { listCommit, splitFlags, LIST_SEAL, SPLIT_SEAL } from './pvprules.js';
 import { SQUIRE_LIST_BASE } from './data.js';
 import { CASTLES as AUCTION_CASTLES } from './data.js';
+import { CASTLE_MERGE } from './data.js';
 import { rollTraining, trainChance, chanceUnder, LEGACY_TRAIN_FLOOR, TRAIN_RULES, trainCost } from './trainingrules.js';
 import { HERO_REROLL, rollReroll } from './heroreroll.js';
 import { HERO_RANK, rollRankUp } from './herorank.js';
@@ -21,8 +22,9 @@ import { GEAR_FUSION, rollFuse, fuseGroups, GEAR_UPGRADE, upgradeRefsOk, upgrade
 import { pieceSlots, slotMentionBefore, SLOT_RESTATE_KINDS } from './gearfusion.js';
 import { isId, GEAR_UPGRADE_PAID_FROM } from './gear.js';
 import { RACE as HORSE_RACE, WIN_PER_ENTRY, TOP3_FROM, placePay, HORSE_LEVEL, fieldOk, pickWinner, raceOrder, raceDay as horseRaceDay, raceSeal, levelCost } from './horserace.js';
-import { CUP, CUP_POOL, cupPoolWeek, cupPoolPay, cupRun, cupPay, cupDivision, cupDivisionOk, fighterOk as cupFighterOk, testSizeOk as cupTestSizeOk, CUP_WEEK, cupCloseAt, cupOpenAt, cupWeekId, cupWeekPlace, cupWeekRound, cupWeekRun, cupWeekSeal, sizeOk as cupSizeOk, weekOk as cupWeekOk } from './cup.js';
+import { CUP, CUP_HORSE_WEEK, CUP_POOL, cupCloseHero, cupHorseOk, cupPoolWeek, cupPoolPay, cupRun, cupPay, cupDivision, cupDivisionOk, fighterOk as cupFighterOk, testSizeOk as cupTestSizeOk, CUP_WEEK, cupCloseAt, cupOpenAt, cupWeekId, cupWeekPlace, cupWeekRound, cupWeekRun, cupWeekSeal, sizeOk as cupSizeOk, weekOk as cupWeekOk } from './cup.js';
 import { BET, betPayout, openAt as betOpenAt, closeAt as betCloseAt, betRaceId, betResult, betRound, betSeal, laneOk as betLaneOk, stakeOk as betStakeOk } from './horsebet.js';
+import { huntBoatOk, huntDrawId, huntEvent, huntEventOk, huntOpen, huntResult, huntRound, huntSeal } from './seahunt.js';
 import { TRAINING } from './data.js';
 import { WORKYARD, YARDS, LEVEL_TARGETS, levelCost as yardLevelCost } from './workyard.js';
 import { normalizeWorkyard, hireBlock, hireWorker, collectBlock, collectYard, readyOf as yardReadyOf, levelOf as yardLevelOf, raiseLevel, WALL_WOOD, buildWall, wallBlock, levelBlock } from './workyard.js';
@@ -34,9 +36,11 @@ export { MARKET_TAX20_FROM } from './marketrules.js';
 import { LADDER_RULES as LADDER, tierOf, tierItems, spendGated } from './ladderrules.js';
 import { LOTTERY, DRAW_KIND, drawAt, drawId, drawUniforms, drawWinners, sealedEntries, potOf as lotteryPotOf } from './lottery.js';
 import { spreadOf, HUNT_MULT, AWAY_MAX_S } from './huntsim.js';
+import { AWAY_MIN_PAY_S } from './huntsim.js';
 import { checkHour, checkLive, splitWhy, roiBoundsOk, fightRepeated, isFarmDaysTable0, legHeroesBad, FORGIVE_REVEAL_UNTIL } from './huntengine.js';
 import { replayHour } from './huntengine.js';
 import { legEnergyBreaks } from './huntengine.js';
+import { holdStartOf, holdFarmAt } from './huntengine.js';
 import { WAVES, WAVE_SLOT } from './hunt.js';
 import { WAVE_CHEST_EVERY } from './claims.js';
 import { fightRound, dailyFight } from './promos.js';
@@ -71,6 +75,7 @@ import { VIGIL_DRAW, fightOutcome, vigilDrawId, fightStartOf } from './raidrules
 import { routeOf, rollVoyage, FORGE_MAX } from './expedition.js';
 import { rollWorkers, rollCatch, FISH_DRAW, taskYield } from './homestead.js';
 import { foalSex, foalCoat } from './horses.js';
+import { horseFarmOf } from './horses.js';
 import { RECRUIT_GRANT } from './data.js';
 import { EXPEDITION } from './data.js';
 import { rewardOf, seasonOf } from './passrules.js';
@@ -86,6 +91,9 @@ const json = (x) => JSON.stringify(x);
 const gatedPair = (x) => Array.isArray(x) && x.length === 2 && Number.isSafeInteger(x[1]) && spendGated(x[0], x[1]);
 const dataText = (e) => (typeof e.data === 'string' ? e.data : json(e.data));
 const dataOf = (e) => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data) || {};
+
+export { DRAW_COUNT_MAX };
+export const countOk = drawCountOk;
 
 export async function pityBroken(rev, rr, entries, info = QUICKNET) {
   const prev = entries
@@ -103,7 +111,9 @@ export async function pityBroken(rev, rr, entries, info = QUICKNET) {
   if (!act || act.redacted === true || act.data == null || act.data === 'null') return null;
   const pa = dataOf(act).refs || {};
   try {
-    const u = await deriveOutcome(pd.draw.randomness, pd.actionId, pd.kind, rule.count(pa, pd.refs));
+    const n = rule.count(pa, pd.refs);
+    if (!countOk(n)) return 'count';
+    const u = await deriveOutcome(pd.draw.randomness, pd.actionId, pd.kind, n);
     const left = rule.after(u, pa, pd.refs);
     if (left === null) return null;
     return json(normalizePity(rr.pityBefore)) !== json(normalizePity(left));
@@ -228,10 +238,17 @@ export const LEGACY_DRAW_UNTIL = Date.UTC(2026, 10, 13);
 export const TWINS_FROM = Date.UTC(2026, 10, 15);
 export const HEROES_PITY_FROM = Date.UTC(2026, 10, 13);
 export const BOSS_BEACONS_FROM = Date.UTC(2026, 10, 17, 2, 0);
+export const BANNED_WITHHOLD_FROM = Date.UTC(2026, 11, 15, 8, 0, 55, 524);
+export const WITHHELD_WHY = 'prize withheld (ban not provable from the ledger)';
+const withheldOk = (r, ctx) => r.withheld === 'banned' && ctx?.entry?.ts >= BANNED_WITHHOLD_FROM;
 export const CRY1054_FROM = Date.UTC(2026, 11, 5);
 export { WB_POOL_CAP_FROM } from './worldboss.js';
+export { WB_PRIZE_FROM } from './worldboss.js';
 export { WB_FIGHT2_FROM } from './worldboss.js';
 export { WB_FIGHT3_FROM } from './worldboss.js';
+export { WB_FIGHT4_FROM } from './worldboss.js';
+export { WB_FIGHT5_FROM } from './worldboss.js';
+export { VIGIL_FIGHT5_FROM } from './raidrules.js';
 export const BOSS_HP_WINDOW_MAX = 7 * 24 * 3600e3;
 export const WORLD_BOSS_ENTRY_PRE1011_UNTIL = Date.UTC(2026, 11, 2, 23, 0);
 const WORLD_BOSS_ENTRY_PRE1011 = 25000;
@@ -429,6 +446,7 @@ function jobSendShapeOk(act) {
   }
   const route = routeOf(a.route);
   const boat = typeof a.boat === 'string' && Object.hasOwn(EXPEDITION.boats, a.boat) ? EXPEDITION.boats[a.boat] : null;
+  if (a.berth !== undefined && !(Number.isSafeInteger(a.berth) && a.berth > 1)) return false;
   return !!route && !!boat && ids.length >= 1 && ids.length <= boat.crew && a.end === a.start + voyageMs(route, a.boat);
 }
 
@@ -486,7 +504,7 @@ function heroesHeldOk(ids, seq, entries) {
 }
 
 function voyageBoatOk(act, entries) {
-  const boat = dataOf(act).refs?.boat;
+  const { boat, berth = 1 } = dataOf(act).refs || {};
   if (typeof boat !== 'string') return null;
   const { rows, told } = spanTold(entries, act.seq);
   const sends = new Map();
@@ -497,12 +515,12 @@ function voyageBoatOk(act, entries) {
     if (d.stage !== 'act') continue;
     if (maskedRow(x)) { unsure = true; continue; }
     const v = d.refs?.voyage;
-    if (x.kind === 'voyageSend') sends.set(v, { boat: d.refs?.boat, collect: null });
+    if (x.kind === 'voyageSend') sends.set(v, { boat: d.refs?.boat, berth: d.refs?.berth ?? 1, collect: null });
     else if (sends.has(v)) sends.get(v).collect = d.refs || {};
     else unsure = true;
   }
   for (const s of sends.values()) {
-    if (s.boat !== boat) continue;
+    if (s.boat !== boat || s.berth !== berth) continue;
     if (!s.collect) return unsure ? null : false;
     if (Number.isFinite(s.collect.readyAt) && act.ts < s.collect.readyAt) return unsure ? null : false;
   }
@@ -510,11 +528,11 @@ function voyageBoatOk(act, entries) {
 }
 
 function voyageBoatHeldOk(act, entries) {
-  const boat = dataOf(act).refs?.boat;
+  const { boat, berth = 1 } = dataOf(act).refs || {};
   if (typeof boat !== 'string') return null;
   const { rows, told } = spanTold(entries, act.seq);
   if (sinceWipe(entries || [], act.seq).wipe?.kind === 'accountMoveIn') return null;
-  let held = false;
+  let held = 0;
   let removed = false;
   let unsure = !told;
   const walk = (v, f) => { if (Array.isArray(v)) v.forEach((y) => walk(y, f)); else if (v && typeof v === 'object') { f(v); Object.values(v).forEach((y) => walk(y, f)); } };
@@ -525,11 +543,12 @@ function voyageBoatHeldOk(act, entries) {
     if (maskedRow(x) || x.kind === 'adminAdjust') { unsure = true; continue; }
     const d = dataOf(x);
     const r = d.refs || {};
-    if (x.kind === 'boat' && d.stage === 'act' && r.tier === boat) { held = true; removed = false; }
-    else if (x.kind === 'boatRefund' && r.tier === boat && r.removed === true) { held = false; removed = true; }
-    else walk(r, (v) => { if (v.kind === 'boat' && v.tier === boat) { held = true; removed = false; } });
+    if (x.kind === 'boat' && d.stage === 'act' && r.tier === boat) { held++; removed = false; }
+    else if (x.kind === 'boatRefund' && r.tier === boat && r.removed === true) { held = Math.max(0, held - 1); removed = held === 0; }
+    else walk(r, (v) => { if (v.kind === 'boat' && v.tier === boat) { held++; removed = false; } });
   }
-  return held ? true : removed && !unsure ? false : null;
+  if (held >= berth) return true;
+  return (removed || held < berth - 1) && !unsure ? false : null;
 }
 
 function jobSpeedupOk(act, entries) {
@@ -589,13 +608,19 @@ function farmAutoTripsOk(act, entries) {
   if (!Array.isArray(a.trips) || !a.trips.length || !a.trips.every(Array.isArray)) return false;
   const { rows, told } = spanTold(entries, act.seq, RESET_KINDS);
   const { board, unsure } = farmBoard(rows);
-  const own = new Map((Array.isArray(a.planted) ? a.planted.filter(Array.isArray) : []).map((p) => [p[0], { site: 'lake', worker: p[2], n: p[5], end: p[4], closed: false }]));
+  const own = new Map((Array.isArray(a.planted) ? a.planted.filter(Array.isArray) : []).map((p) => [p[0], { site: 'lake', slot: p[1], worker: p[2], start: p[3], n: p[5], end: p[4], closed: false }]));
   const seen = new Set();
+  const prevOfSlot = new Map();
+  const chained = (p, slot, end) => {
+    const q = p && prevOfSlot.get(slot);
+    return !!q && p.slot === slot && p.worker === q.worker && Number.isFinite(p.start) && p.start >= q.end && p.start < end;
+  };
   let res = true;
-  for (const [task, worker, , n, end] of a.trips) {
+  for (const [task, worker, slot, n, end] of a.trips) {
     if (typeof task !== 'string' || seen.has(task) || !(Number.isFinite(end) && end <= act.ts)) return false;
     seen.add(task);
-    const t = board.get(task) || own.get(task);
+    const t = board.get(task) || (chained(own.get(task), slot, end) ? own.get(task) : null);
+    prevOfSlot.set(slot, { worker, end });
     if (!t || t.closed) {
       if (told && !unsure) return false;
       res = null;
@@ -766,9 +791,22 @@ export const RULES = {
       if (!field) return null;
       if (!(await sealOk()) || field.length !== r.n) return false;
       const me = field.find((x) => x.id === id);
-      if (!me || me.atk !== a.me.atk || me.def !== a.me.def || me.hp !== a.me.hp) return false;
+      if (!me) return false;
+      const inWeek = a.week >= CUP_HORSE_WEEK && Array.isArray(ctx?.entries);
+      const entered = inWeek && ctx.act ? heroHorseAt(ctx.entries, (x) => x.seq < ctx.act.seq) : null;
+      if (a.horse !== undefined && (!cupHorseOk(a.horse) || (entered !== null && entered !== a.horse))) return false;
+      const was = a.horse ?? entered;
+      const atClose = inWeek ? heroHorseAt(ctx.entries, (x) => x.ts <= cupCloseAt(a.week)) : null;
+      let told = true;
+      let want = a.me;
+      if (me.horse !== undefined || me.was !== undefined) {
+        if (a.week < CUP_HORSE_WEEK || (was !== null && me.was !== was) || (atClose !== null && me.horse !== atClose)) return false;
+        want = cupCloseHero(a.me, me.was, me.horse);
+        told = was !== null && atClose !== null;
+      } else if (was !== null && atClose !== null && was !== atClose) told = false;
+      if (!want || me.atk !== want.atk || me.def !== want.def || me.hp !== want.hp) return false;
       const { seat, place } = cupWeekPlace(cupWeekRun(field, u), id);
-      return seat === r.seat && place === r.place && (bookTimed(extra, draw, ctx) || null);
+      return seat === r.seat && place === r.place && ((told && bookTimed(extra, draw, ctx)) || null);
     },
   },
   horseBet: {
@@ -780,6 +818,7 @@ export const RULES = {
       const stake = milli(a.amount);
       const id = ctx?.entry ? dataOf(ctx.entry).actionId : null;
       const list = extra && Array.isArray(extra.bets) ? extra.bets : null;
+      if (list && (new Set(list.map((b) => b?.id)).size !== list.length || !list.every((b) => typeof b?.id === 'string' && betLaneOk(b.lane)))) return false;
       const sealOk = async () => list && (await betSeal({ day: a.day, round: draw.round, chain: draw.chain, bets: list })) === r.seal;
       if (r.unlisted === true) {
         if (r.pay !== stake) return false;
@@ -795,6 +834,21 @@ export const RULES = {
       const pools = new Array(BET.lanes).fill(0);
       for (const b of list) pools[b.lane] += b.amount;
       return json(pools) === json(r.pools) && (bookTimed(extra, draw, ctx) || null);
+    },
+  },
+  seaHunt: {
+    id: (r) => huntDrawId(r.event),
+    count: () => 1,
+    async check(u, a, r, extra, draw, ctx) {
+      if (!huntEventOk(a.event) || r.event !== a.event || !huntBoatOk(a.boat) || r.boat !== a.boat) return false;
+      if (draw.round !== huntRound(a.event, ctx?.info)) return false;
+      const id = ctx?.entry ? dataOf(ctx.entry).actionId : null;
+      const list = extra && Array.isArray(extra.boats) && extra.boats.every((b) => b && typeof b.id === 'string' && huntBoatOk(b.boat)) ? extra.boats : null;
+      if (r.unlisted === true) return r.gems !== undefined ? false : list ? !list.some((b) => b.id === id) : null;
+      if (!list) return null;
+      if ((await huntSeal({ event: a.event, round: draw.round, chain: draw.chain, boats: list })) !== r.seal || !list.some((b) => b.id === id && b.boat === a.boat)) return false;
+      const want = huntResult(a.event, list, u[0], id);
+      return Object.keys(want).every((k) => json(want[k]) === json(r[k])) && (bookTimed(extra, draw, ctx) || null);
     },
   },
   farmWorker: {
@@ -898,12 +952,16 @@ export const RULES = {
     async check(u, a, r, extra, draw, ctx) {
       if (!extra || !Array.isArray(extra.entries)) return null;
       const list = sealedEntries(extra.entries.map((x) => ({ name: x.acct, tickets: x.tickets, banned: x.banned === true, noBuy: x.noBuy === true })));
-      const seal = toHex(await sha256(utf8(json({ v: 1, day: r.day, round: draw.round, chain: draw.chain, entries: list }))));
-      if (seal !== r.seal) return false;
+      if (new Set(list.map((x) => x.name)).size !== list.length || list.some((x) => !Number.isSafeInteger(x.tickets) || x.tickets > LOTTERY.maxTickets)) return false;
+      const byPid = !extra.entries.every((x) => /^[0-9a-f]{40}$/.test(x?.acct));
+      if (!byPid) {
+        const seal = toHex(await sha256(utf8(json({ v: 1, day: r.day, round: draw.round, chain: draw.chain, entries: list }))));
+        if (seal !== r.seal) return false;
+      }
       if (!Number.isSafeInteger(r.total) || r.total < 0 || (extra.total !== undefined && extra.total !== r.total)) return false;
       const pot = lotteryPotOf(list, r.total / 1000);
       if (r.sold !== pot.tickets || r.prize !== milli(pot.prize)) return false;
-      if (!ctx?.acct) return null;
+      if (byPid || !ctx?.acct) return null;
       if (list.find((x) => x.name === ctx.acct)?.tickets !== r.tickets) return false;
       const won = drawWinners(list, null, drawUniforms(u)).map((x) => ({ acct: x.name, tickets: x.tickets }));
       const same = Array.isArray(r.winners) && r.winners.length === won.length
@@ -1057,7 +1115,7 @@ export const RULES = {
       const battery = a.hero && typeof a.battery === 'boolean' ? a.battery : u[7] < BATTERY.chance;
       const replayed = !!r.hero && r.hero.key === key && r.hero.battery === battery;
       if (!a.hero || !replayed) return bound(replayed);
-      return auctionLetterOk(a, ctx) && typeof a.battery !== 'boolean' ? true : null;
+      return (auctionLetterOk(a, ctx) && typeof a.battery !== 'boolean') || compHeroLetterOk(a, ctx) ? true : null;
     },
     after: (u, a, r) => {
       if (Array.isArray(a.items)) return rewardsAfter(u, a.items, r);
@@ -1146,12 +1204,17 @@ export const RULES = {
     count: () => 0,
     async check(u, a, r, extra, draw, ctx) {
       if (ctx?.mainnet === true && r.beacons === undefined && ctx.entry?.ts >= BOSS_BEACONS_FROM) return false;
+      if (r.withheld !== undefined && !withheldOk(r, ctx)) return false;
       const ev = extra;
       if (!ev?.book || !Array.isArray(ev.seeds) || ev.since || ev.more || ev.eventId !== r.event || !ctx.acct) return null;
       const book = { rooms: ev.book.rooms, joins: ev.book.joins.map(({ void: _v, ...j }) => j) };
-      const seal = toHex(await sha256(utf8(json({ v: 1, event: ev.eventId, maxHp: ev.maxHp, fund: ev.fund, rooms: book.rooms, joins: book.joins }))));
       const seeds = toHex(await sha256(utf8(ev.seeds.join(','))));
-      if (seal !== r.seal || seeds !== r.seeds || ev.seeds.at(-1) !== draw.randomness) return false;
+      if (seeds !== r.seeds || ev.seeds.at(-1) !== draw.randomness) return false;
+      if (book.joins.length && book.joins.every((j) => /^[a-z2-7]{32}$/.test(j.lord)) && !/[0-9a-f]{40}/.test(json(book.joins.map((j) => [j.lord, j.hero?.id])))) {
+        return null;
+      }
+      const seal = toHex(await sha256(utf8(json({ v: 1, event: ev.eventId, maxHp: ev.maxHp, fund: ev.fund, rooms: book.rooms, joins: book.joins }))));
+      if (seal !== r.seal) return false;
       const w = { start: ev.start, end: ev.end, boss: ev.boss };
       if (ev.hpLords !== undefined) {
         const sized = fight3(w);
@@ -1171,6 +1234,8 @@ export const RULES = {
       }
       const oldEntry = ev.start < WORLD_BOSS_ENTRY_PRE1011_UNTIL ? roundCot(spendBase(WORLD_BOSS_ENTRY_PRE1011))
         : ev.start < WORLD_BOSS_ENTRY_PRE1253_UNTIL ? roundCot(spendBase(WORLD_BOSS_ENTRY_PRE1253)) : null;
+      const once = bookJoinsOnce(book);
+      if (once === false) return false;
       const joins = oldEntry == null ? book.joins : book.joins.map((j) => (j.entry == null ? { ...j, entry: oldEntry } : j));
       const f = createFight(w, [], ev.maxHp, { book: { ...book, joins, seeds: ev.seeds } }).advance(ev.seeds.length).close();
       if (f.sized != null && (ev.maxHp !== f.max || ev.hpLords !== f.sized)) return false;
@@ -1178,12 +1243,14 @@ export const RULES = {
       const i = res.ranking.findIndex((x) => x.name === ctx.acct);
       if (i < 0) return false;
       const x = res.ranking[i];
+      const held = r.withheld === 'banned';
+      if (r.withheld !== undefined && (!held || r.prize !== milli(x.prize))) return false;
       const rowOk = r.place === i + 1 && r.lords === res.ranking.length && r.killed === res.killed && r.dmg === x.dmg
         && json(r.boxes) === json(x.boxes) && json(r.medals) === json(x.medals) && json(r.looks) === json(x.looks)
-        && creditsExactly(ctx, { warBal: milli(x.prize) });
+        && creditsExactly(ctx, held ? {} : { warBal: milli(x.prize) });
       if (!rowOk) return false;
       const own = bossJoinsOk(ctx, ev);
-      return own === false ? false : own === null ? null : true;
+      return own === false ? false : own === null || once === null ? null : true;
     },
   },
   vigilPrize: {
@@ -1402,6 +1469,27 @@ export function heroRankBefore(entries, seq) {
     if (rows.length) return typeof rows.at(-1)?.to === 'string' ? rows.at(-1).to : null;
   }
   return back.some((x) => x.seq === 1) ? 'free' : null;
+}
+
+export function heroHorseAt(entries, upTo) {
+  const back = entries.filter(upTo).sort((a, b) => b.seq - a.seq);
+  const given = new Set();
+  for (const x of back) {
+    if (x.kind === 'account_reset' || x.kind === 'accountMoveIn' || x.kind === 'accountMoveOut' || x.kind === 'horseRefund') return null;
+    if (x.kind === 'adminAdjust' && x.redacted !== true) {
+      const r = dataOf(x).refs;
+      if (Array.isArray(r?.dismounted) && r.dismounted.some((m) => m?.from === 'hero')) return '';
+      continue;
+    }
+    if (x.kind !== 'mount') continue;
+    const refs = x.redacted === true ? null : dataOf(x).refs;
+    if (refs?.off === 'hero') return '';
+    if (typeof refs?.horse !== 'string') return null;
+    if (refs.on === 'hero') return given.has(refs.horse) ? '' : horseDef(refs.rarity) ? refs.rarity : null;
+    if (typeof refs.on === 'string') given.add(refs.horse);
+    else if (typeof refs.off !== 'string') return null;
+  }
+  return back.some((x) => x.seq === 1) ? '' : null;
 }
 
 export function heroRankFromOk(act, entries) {
@@ -1704,6 +1792,17 @@ export function auctionLetterOk(a, ctx) {
   });
 }
 
+export function compHeroLetterOk(a, ctx) {
+  const before = (ctx?.act || ctx?.entry)?.seq;
+  if (typeof a?.letter !== 'string' || a.from !== 'comp' || typeof a.battery !== 'boolean' || !Array.isArray(ctx?.entries) || !Number.isSafeInteger(before)) return false;
+  const reset = Math.max(0, ...ctx.entries.filter((x) => x.kind === 'account_reset' && x.seq < before).map((x) => x.seq));
+  return ctx.entries.some((x) => {
+    if (x.kind !== 'mail' || x.redacted === true || !(x.seq > reset && x.seq < before)) return false;
+    const { stage, refs: f } = dataOf(x);
+    return stage === 'deliver' && f?.letter === a.letter && f.from === 'comp' && f.hero === a.hero && f.level === a.level && f.battery === a.battery;
+  });
+}
+
 export function summonsLetterOk(a, r, ctx) {
   const at = (ctx?.act || ctx?.entry)?.seq;
   if (typeof a?.letter !== 'string' || !a.letter || (r?.letter !== undefined && r.letter !== a.letter)) return false;
@@ -1733,7 +1832,7 @@ function filedLetter(x, id) {
   let m;
   switch (x.kind) {
     case 'mail':
-      return d.stage === 'deliver' && f.letter === id ? { from: f.from, box: f.box, herobox: f.herobox, mint: f.mint, hero: f.hero, summons: f.summons } : null;
+      return d.stage === 'deliver' && f.letter === id ? { from: f.from, box: f.box, herobox: f.herobox, mint: f.mint, top: f.top, hero: f.hero, summons: f.summons } : null;
     case 'inviteMilestone':
       return listed && (m = /^milestone:(\d+):(\d+)$/.exec(id)) && Number(m[1]) === f.need ? { from: 'milestone', box: f.boxes?.[Number(m[2])] } : null;
     case 'bossPrize':
@@ -1775,7 +1874,7 @@ export function mailLetterOk(a, r, ctx) {
     if ((a.from !== undefined && a.from !== c.from) || c.summons !== undefined) return false;
     if (['box', 'herobox', 'hero'].some((k) => (c[k] ?? null) !== (a[k] ?? null))) return false;
     if ((c.mint ?? null) !== (a.mint ?? null)) return c.loose && c.mint !== undefined && a.mint !== undefined ? null : false;
-    const top = c.from === 'comp' && a.letter === 'comp:cry818' ? 'legendary' : undefined;
+    const top = c.top ?? (c.from === 'comp' && a.letter === 'comp:cry818' ? 'legendary' : undefined);
     if (a.top !== undefined && top === undefined) return null;
     return (a.top ?? null) === (top ?? null);
   }
@@ -1795,6 +1894,9 @@ const PAID = {
   joust: (a, r, ctx) => creditsExactly(ctx, r.cancelled ? {} : { chest: r.pay || 0 }),
   duel: (a, r, ctx) => {
     if (r.cancelled) return creditsExactly(ctx, {});
+    if (r.withheld !== undefined) {
+      return withheldOk(r, ctx) && !r.draw && r.won === true && creditsExactly(ctx, {});
+    }
     if (!r.draw) return creditsExactly(ctx, { chest: r.pay || 0 });
     const back = r.refund || 0;
     if (!back) return creditsExactly(ctx, {});
@@ -1817,6 +1919,7 @@ const PAID = {
   cup: (a, r, ctx) => creditsExactly(ctx, { chest: r.pay || 0 }),
   horseBet: (a, r, ctx) => creditsExactly(ctx, { chest: r.pay || 0 }),
   cupWeek: (a, r, ctx) => creditsExactly(ctx, { chest: r.pay || 0 }),
+  seaHunt: (a, r, ctx) => creditsExactly(ctx, {}),
   dragonBox: (a, r, ctx) => creditsExactly(ctx, { bot: milli(r.coins || 0) }) || creditsExactly(ctx, { chest: milli(r.coins || 0) }),
   heroBox: (a, r, ctx) => {
     const delta = dataOf(ctx.entry).delta || {};
@@ -1828,7 +1931,7 @@ const PAID = {
   pvpDefense: (a, r, ctx) => creditsExactly(ctx, {
     war: -((r.take || 0) + (r.ret || 0)), ...(r.pay !== undefined ? { chest: r.paid, warBal: r.roiVault || 0 } : {}),
   }),
-  bossPrize: () => null,
+  bossPrize: (a, r, ctx) => (r.withheld !== undefined ? withheldOk(r, ctx) && creditsExactly(ctx, {}) : null),
 };
 
 export const paidOk = (kind, a, r, ctx) => (Object.hasOwn(PAID, kind) ? PAID[kind](a, r, ctx) : creditsExactly(ctx, {}));
@@ -1868,6 +1971,80 @@ export const HORSE_FUSION_FROM = Date.UTC(2026, 11, 9, 21, 0);
 const horseFusionRefsOk = (a) => Array.isArray(a.horsesIn) && a.horsesIn.length === HORSE_FUSION.count
   && a.horsesIn.every((x) => typeof x === 'string' && x.length > 0) && new Set(a.horsesIn).size === a.horsesIn.length
   && typeof a.horse === 'string' && a.horse.length > 0 && !a.horsesIn.includes(a.horse) && a.rarity === HORSE_FUSION.to;
+export const CASTLE_MERGE_FROM = Date.UTC(2026, 11, 13, 13, 0);
+const castleMergeRefsOk = (a) => Array.isArray(a.merged) && a.merged.length === CASTLE_MERGE.from.length
+  && a.merged.every((x, i) => x === CASTLE_MERGE.from[i]) && a.tier === CASTLE_MERGE.to;
+
+function horsesGiven(x, d, r, listings) {
+  const items = (Array.isArray(r.items) ? r.items : []).filter((it) => it?.kind === 'horse');
+  const byItems = (ids) => ids.map((id, i) => [id, ids.length === items.length ? items[i]?.rarity : undefined]);
+  if (x.kind === 'horseBuy' || x.kind === 'horseBirth' || x.kind === 'horseFusion') return isId(r.horse) ? [[r.horse, r.rarity]] : [];
+  if (x.kind === 'horseArk') return Array.isArray(r.granted) ? byItems(r.granted.filter(isId)) : [];
+  if (x.kind === 'marketBuy') return r.item === 'horse' && isId(r.got) ? [[r.got, r.goods?.horse?.rarity]] : [];
+  if (x.kind === 'marketCancel') return r.item === 'horse' && listings.has(r.listing) ? [listings.get(r.listing)] : [];
+  const granted = r.granted?.horse;
+  if (!Array.isArray(granted)) return [];
+  if (r.item && typeof r.item === 'object') return r.item.kind === 'horse' ? granted.filter(isId).map((id) => [id, r.item.rarity]) : [];
+  return byItems(granted.filter(isId));
+}
+
+function horsesTaken(x, d, r, listings) {
+  if (x.kind === 'horseFusion' && d.stage === 'act') return Array.isArray(r.horsesIn) ? r.horsesIn.filter(isId) : [];
+  if (x.kind === 'marketList' && d.stage === 'act' && r.item === 'horse' && isId(r.goods?.horse?.id)) {
+    if (typeof r.listing === 'string') listings.set(r.listing, [r.goods.horse.id, r.goods.horse.rarity]);
+    return [r.goods.horse.id];
+  }
+  if (x.kind === 'horseRefund' && d.stage === 'refund') return (Array.isArray(r.horses) ? r.horses : []).map((h) => h?.horse).filter(isId);
+  if (x.kind === 'adminAdjust' && Array.isArray(r.horsesOut)) return r.horsesOut.filter(isId);
+  return [];
+}
+
+const horseIdlessOrigin = (x, r, rarity) => ((Array.isArray(r.items) && r.items.some((it) => it?.kind === 'horse' && it.rarity === rarity)
+  && !Array.isArray(r.granted?.horse) && !(x.kind === 'horseArk' && Array.isArray(r.granted)))
+  || (x.kind === 'marketBuy' && r.item === 'horse' && !isId(r.got) && r.goods?.horse?.rarity === rarity));
+
+export function horseFusionInputsOk(act, entries) {
+  const a = dataOf(act).refs || {};
+  if (!horseFusionRefsOk(a)) return false;
+  const { rows, told: spanWhole } = spanTold(entries, act.seq);
+  const told = spanWhole || act.seq === 1;
+  const { wipe } = sinceWipe(entries || [], act.seq);
+  const movedIn = wipe?.kind === 'accountMoveIn';
+  const lo = wipe?.seq ?? 0;
+  const readable = new Set(rows.filter((x) => !hiddenRow(x)).map((x) => x.seq));
+  let hole = act.seq - 1;
+  while (hole > lo && readable.has(hole)) hole--;
+  const want = new Map(a.horsesIn.map((id) => [id, { state: 'none', rarity: undefined, at: 0, unsure: false }]));
+  const cancelled = new Set(rows.filter((x) => !hiddenRow(x) && dataOf(x).stage === 'cancel').map((x) => dataOf(x).actionId));
+  const listings = new Map();
+  let idless = false;
+  for (const x of rows) {
+    if (hiddenRow(x)) continue;
+    const d = dataOf(x);
+    const r = d.refs || {};
+    if (d.stage === 'act' && cancelled.has(d.actionId)) continue;
+    if (horseIdlessOrigin(x, r, HORSE_FUSION.from)) idless = true;
+    if (maskedRow(x)) {
+      let text;
+      try { text = JSON.stringify(r); } catch { text = ''; }
+      for (const [id, s] of want) if (!text || text.includes(JSON.stringify(id))) s.unsure = true;
+      if (x.kind === 'marketCancel' && listings.has(r.listing)) { const s = want.get(listings.get(r.listing)[0]); if (s) s.unsure = true; }
+      continue;
+    }
+    for (const id of horsesTaken(x, d, r, listings)) { const s = want.get(id); if (s) Object.assign(s, { state: 'gone', at: x.seq }); }
+    if (d.stage !== 'act') continue;
+    for (const [id, rarity] of horsesGiven(x, d, r, listings)) { const s = want.get(id); if (s) Object.assign(s, { state: 'held', rarity, at: x.seq }); }
+  }
+  let broken = false;
+  let unsure = false;
+  for (const s of want.values()) {
+    if (s.state === 'held' && s.rarity === HORSE_FUSION.from) { if (s.unsure) unsure = true; continue; }
+    const fault = s.state === 'none' ? told && !movedIn && !idless : (s.state === 'gone' || typeof s.rarity === 'string') && s.at > hole;
+    if (fault && !s.unsure) broken = true;
+    else unsure = true;
+  }
+  return broken ? false : unsure ? null : true;
+}
 const GEAR_UPGRADE_KINDS = new Set(['gearUpgradeLevel', 'gearUpgrade', 'gearUpgradeCollect']);
 
 export function gearUpgradeHistoryOk(act, entries) {
@@ -2135,6 +2312,8 @@ export function workyardHistoryOk(act, entries) {
     r ||= normalizeWorkyard(null, x.ts);
     if (!workyardStepOk(r, d.refs || {}, x.ts, yard.stock)) return x === act ? false : null;
   }
+  const done = dataOf(act).refs?.do;
+  if (!yard.stock && (done === 'level' || done === 'wall')) return null;
   return true;
 }
 
@@ -2315,6 +2494,7 @@ const PRICES = {
   gearUpgradeCollect: (a, d, act) => (gearUpgradeEra(act) && upgradeCollectOk(a) && !(Number.isFinite(act?.ts) && act.ts < a.end) ? 0 : NaN),
   horseFusion: (a, d, act) => (!(Number.isFinite(act?.ts) && act.ts < HORSE_FUSION_FROM) && horseFusionRefsOk(a)
     ? milli(priced(HORSE_FUSION.fee, d)) : NaN),
+  castleMerge: (a, d, act) => (!(Number.isFinite(act?.ts) && act.ts < CASTLE_MERGE_FROM) && castleMergeRefsOk(a) ? 0 : NaN),
   horseRace: (a, d, act) => {
     if (a.queue === 'leave') return undefined;
     if (a.match !== undefined) return 0;
@@ -2492,7 +2672,9 @@ const quotePaid = (d, usd) => {
 
 const SOL_AUCTION_KINDS = new Set(['auctionBid', 'auctionRefund', 'auctionMint']);
 
-const GRANT_ACT_KINDS = new Set(['wheel', 'wlPromo', 'pvpArk', 'beginnerArk', 'arkBuy', 'arkOpen', 'offer', 'auctionMint', 'noviceBox', 'passBuy', 'summon', 'dungeonAuto', 'farmAutoBuy', 'cupWeek', 'horseBet', 'duel', 'horseBreed', 'heroStake', 'joust']);
+export const SEA_HUNT_FROM = Date.UTC(2026, 11, 13, 12, 0);
+
+const GRANT_ACT_KINDS = new Set(['wheel', 'wlPromo', 'pvpArk', 'beginnerArk', 'arkBuy', 'arkOpen', 'offer', 'auctionMint', 'noviceBox', 'passBuy', 'summon', 'dungeonAuto', 'farmAutoBuy', 'cupWeek', 'horseBet', 'duel', 'horseBreed', 'heroStake', 'joust', 'seaHunt']);
 
 function heroStakeChainOk(e, entries) {
   const a = dataOf(e).refs || {};
@@ -2572,6 +2754,9 @@ export function grantActWhy(e, d, entries, era = (x) => stampEra(x, entries)) {
       const staked = day.reduce((s, x) => s + (Number.isSafeInteger(dataOf(x).refs.amount) ? dataOf(x).refs.amount : 0), 0);
       return day.length + 1 > BET.tickets || staked + (r.amount || 0) > BET.max ? 'bound' : null;
     }
+    case 'seaHunt':
+      if (!movesNothing(d)) return 'price';
+      return !(e.ts >= SEA_HUNT_FROM) || !huntBoatOk(r.boat) || r.event !== huntEvent(e.ts) || !huntOpen(e.ts) || earlier((y) => y.event === r.event) >= 1 || voyageBoatHeldOk(e, entries) === false ? 'bound' : null;
     case 'beginnerArk': {
       const usd = Number.isInteger(r.tier) && Object.hasOwn(BEGINNER_USD, r.tier) ? BEGINNER_USD[r.tier] : undefined;
       return !usd || !quotePaid(d, usd) ? 'price' : earlier((y) => y.tier === r.tier) >= BEGINNER_CAP ? 'bound' : null;
@@ -2787,6 +2972,25 @@ export function chainSigReused(e, d, entries) {
   if (d.stage !== 'act' || typeof sig !== 'string' || !SOLANA_SIG.test(sig)) return false;
   return (entries || []).some((x) => x.seq < e.seq && !hiddenRow(x) && !maskedRow(x) && dataOf(x).stage === 'act' && dataOf(x).actionId !== d.actionId
     && dataOf(x).chain?.sig === sig && (x.kind === 'migrate') === (e.kind === 'migrate'));
+}
+
+export function actionIdReused(e, d, entries) {
+  if (d.stage !== 'act' || typeof d.actionId !== 'string' || !d.actionId) return false;
+  const sameCommit = (x) => {
+    if (x.ts !== e.ts) return false;
+    const between = entries.filter((y) => y.seq > x.seq && y.seq < e.seq);
+    const readable = between.filter((y) => !hiddenRow(y) && !maskedRow(y));
+    if (readable.some((y) => dataOf(y).actionId !== d.actionId)) return false;
+    return readable.length === e.seq - x.seq - 1 ? true : null;
+  };
+  let unknown = false;
+  for (const x of entries || []) {
+    if (!(x.seq < e.seq && x.kind === e.kind && !hiddenRow(x) && !maskedRow(x) && dataOf(x).stage === 'act' && dataOf(x).actionId === d.actionId)) continue;
+    const same = sameCommit(x);
+    if (same === false) return true;
+    if (same === null) unknown = true;
+  }
+  return unknown ? null : false;
 }
 
 export async function checkGrant(e, d, opts = {}, entries = []) {
@@ -3119,6 +3323,19 @@ export function huntDropsOk(kind, r) {
 
 const HOLD_SLACK_MS = 60e3;
 const SQUIRE_NEVER = new Set(['marketSale', 'nick', 'nickChange', 'accountMoveOut']);
+function squireMove(kind, d, r) {
+  if (d.stage === 'refusal' || SQUIRE_NEVER.has(kind) || kind === 'squireRefund' || kind === 'dailyChest') return 0;
+  if (kind === 'marketList') return r.item === 'squire' ? -1 : 0;
+  if (kind === 'marketBuy' || kind === 'marketCancel') return r.item === 'squire' ? 1 : 0;
+  if (kind === 'squire') return d.stage === 'act' ? 1 : 0;
+  if (kind === 'noviceBox') return r.squire === true ? 1 : 0;
+  if (kind === 'adminAdjust') return r.event === 'warDebit' && r.squire != null ? 1 : 0;
+  if (Number.isFinite(r.fallback?.squire)) return 0;
+  let item = false;
+  const walk = (v) => { if (item) return; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') { if (v.kind === 'squire') item = true; else Object.values(v).forEach(walk); } };
+  walk(r);
+  return item ? 1 : 0;
+}
 const heroIdsOf = (v) => (Array.isArray(v) ? v.map((x) => (Array.isArray(x) ? x[0] : x && typeof x === 'object' ? x.id : x)).filter((x) => typeof x === 'string') : []);
 const holdIndexes = new WeakMap();
 function holdIndex(entries) {
@@ -3151,13 +3368,14 @@ function holdIndex(entries) {
     if (x.kind === 'hunt' || x.kind === 'away') continue;
     const text = typeof x.data === 'string' ? x.data : JSON.stringify(x.data);
     ix.near.push({ seq: x.seq, ts: x.ts, kind: x.kind, text });
-    if (/squire/i.test(text) && x.kind !== 'squireRefund' && x.kind !== 'dailyChest' && !(x.kind === 'adminAdjust' && r.event === 'squirePause')
-      && !SQUIRE_NEVER.has(x.kind)
-      && !((x.kind === 'arkOpen' || x.kind === 'auctionMint') && Number.isFinite(r.fallback?.squire))) {
-      ix.squire.push({ seq: x.seq, ts: x.ts, n: x.kind === 'marketList' && r.item === 'squire' ? -1 : 1 });
-    }
+    const sq = squireMove(x.kind, d, r);
+    if (sq !== 0) ix.squire.push({ seq: x.seq, ts: x.ts, n: sq });
     if (x.kind === 'castleBuy' && Number.isInteger(r.tier)) ix.castle.push({ seq: x.seq, ts: x.ts, tiers: [r.tier], n: 1 });
     else if (x.kind === 'castleBuyback' && Number.isInteger(r.tier)) ix.castle.push({ seq: x.seq, ts: x.ts, tiers: [r.tier], n: -1 });
+    else if (x.kind === 'castleMerge') {
+      for (const tier of CASTLE_MERGE.from) ix.castle.push({ seq: x.seq, ts: x.ts, tiers: [tier], n: -1 });
+      ix.castle.push({ seq: x.seq, ts: x.ts, tiers: [CASTLE_MERGE.to], n: 1 });
+    }
     else if (x.kind === 'marketList' && r.item === 'castle') {
       ix.castle.push({ seq: x.seq, ts: x.ts, tiers: [r.goods?.tier], n: -1 });
       castleListed.set(r.listing, x.redacted === true ? undefined : r.goods?.tier);
@@ -3221,6 +3439,15 @@ function holdFrom(ix, seq) {
   const hi = at(seq);
   if (ix.seqs[lo] !== start || hi - lo !== seq - start || ix.seqs[hi - 1] !== seq - 1) return undefined;
   return ix.unknown.some((s) => s > start && s < seq) ? undefined : start;
+}
+
+function castleMergeHeldOk(e, entries) {
+  const ix = holdIndex(entries);
+  const start = holdFrom(ix, e.seq);
+  if (start === undefined) return null;
+  const had = ix.castle.filter((x) => x.seq > start && x.seq < e.seq);
+  if (had.some((x) => x.unknown)) return null;
+  return CASTLE_MERGE.from.every((tier) => had.reduce((t, x) => (x.tiers.includes(tier) ? t + x.n : t), 0) > 0);
 }
 
 export function fusionTierOk(act, entries) {
@@ -3339,13 +3566,15 @@ function legsHeldOk(rev, r, entries, boxKeys = null) {
       else if (!(ix.squire.reduce((t, x) => t + (x.n > 0 ? (given(x, leg) ? 1 : 0) : (gone(x, leg.from) ? -1 : 0)), 0) > 0)) return false;
       else if (ix.squire.some((x) => x.n < 0 && within(x, leg))) return false;
     }
-    if (Number.isInteger(leg.castle) && leg.castle >= 0) {
+    const castles = [leg.castle, leg.castle2].filter((i) => Number.isInteger(i) && i >= 0);
+    for (const tier of new Set(castles)) {
       if (!told) unsure = true;
       else {
-        const n = ix.castle.reduce((t, x) => (x.tiers && !x.tiers.includes(leg.castle) ? t : x.n > 0 ? t + (given(x, leg) ? 1 : 0) : t - (gone(x, leg.from) ? 1 : 0)), 0);
-        if (!(n > 0) && ix.castle.some((x) => x.unknown && given(x, leg))) unsure = true;
-        else if (!(n > 0)) return false;
-        if (ix.castle.some((x) => x.n < 0 && x.tiers?.includes(leg.castle) && within(x, leg))) return false;
+        const need = castles.filter((i) => i === tier).length;
+        const n = ix.castle.reduce((t, x) => (x.tiers && !x.tiers.includes(tier) ? t : x.n > 0 ? t + (given(x, leg) ? 1 : 0) : t - (gone(x, leg.from) ? 1 : 0)), 0);
+        if (n < need && ix.castle.some((x) => x.unknown && given(x, leg))) unsure = true;
+        else if (n < need) return false;
+        if (ix.castle.some((x) => x.n < 0 && x.tiers?.includes(tier) && within(x, leg))) return false;
       }
     }
     const lots = Array.isArray(leg.lots) ? leg.lots : [];
@@ -3457,13 +3686,13 @@ function levelIndex(entries) {
       const r = dataOf(x).refs || {};
       if (typeof r.hero !== 'string' || !Number.isSafeInteger(r.level)) continue;
       if (!lx.levels.has(r.hero)) lx.levels.set(r.hero, []);
-      lx.levels.get(r.hero).push({ seq: x.seq, level: r.level });
+      lx.levels.get(r.hero).push({ seq: x.seq, level: r.level, ts: x.ts });
     } else if (LEVEL_FIX_KINDS.has(x.kind)) lx.fixes.push({ seq: x.seq, text: x.redacted === true ? null : (typeof x.data === 'string' ? x.data : JSON.stringify(x.data)) });
   }
   levelIndexes.set(entries, lx);
   return lx;
 }
-function heroLevelBound(ix, entries, start, seq, id) {
+function heroLevelBound(ix, entries, start, seq, id, until = Infinity) {
   const give = (ix.heroes.get(id) || []).find((x) => x.n > 0 && x.seq > start && x.seq < seq);
   if (!give) return null;
   const lx = levelIndex(entries);
@@ -3479,8 +3708,15 @@ function heroLevelBound(ix, entries, start, seq, id) {
   if (lx.masked.some(after)) return null;
   const tag = JSON.stringify(id);
   if (lx.fixes.some((f) => after(f.seq) && (f.text === null || f.text.includes(tag)))) return null;
-  for (const l of lx.levels.get(id) || []) if (after(l.seq)) most = Math.max(most, l.level);
+  for (const l of lx.levels.get(id) || []) if (after(l.seq) && l.ts <= until) most = Math.max(most, l.level);
   return most;
+}
+
+const LIVE_LEG_MAX_MS = 3600e3 + AWAY_MIN_PAY_S * 1000;
+function legStateAt(l) {
+  if (!Number.isFinite(l?.from)) return null;
+  if (l.live !== true || !Number.isFinite(l.to) || l.to - l.from > LIVE_LEG_MAX_MS) return l.from;
+  return l.to > l.from ? l.to : Infinity;
 }
 
 export function legLevelsOk(rev, r, entries) {
@@ -3491,14 +3727,64 @@ export function legLevelsOk(rev, r, entries) {
   if (start === undefined) return true;
   const bound = new Map();
   for (const leg of legs) {
+    const until = legStateAt(leg) ?? Infinity;
     for (const h of leg?.heroes || []) {
       if (typeof h?.id !== 'string' || !Number.isSafeInteger(h.level)) continue;
-      if (!bound.has(h.id)) bound.set(h.id, heroLevelBound(ix, entries, start, rev.seq, h.id));
-      const b = bound.get(h.id);
+      const key = `${h.id}@${until}`;
+      if (!bound.has(key)) bound.set(key, heroLevelBound(ix, entries, start, rev.seq, h.id, until));
+      const b = bound.get(key);
       if (b !== null && h.level > b) return false;
     }
   }
   return true;
+}
+
+export function withdrawIdReused(e, entries) {
+  const isW = (x) => x.kind === 'withdraw' || x.kind === 'withdrawEarly';
+  if (!isW(e) || hiddenRow(e) || maskedRow(e)) return false;
+  const id = dataOf(e).actionId;
+  if (typeof id !== 'string' || !id) return false;
+  return (entries || []).some((x) => x.seq < e.seq && isW(x) && !hiddenRow(x) && !maskedRow(x) && dataOf(x).actionId === id);
+}
+
+export function legsHoldOk(rev, r, entries) {
+  const legs = (r?.engine?.legs || []).filter((l) => l?.holdFarm !== undefined && Number.isFinite(l.from));
+  if (!legs.length) return true;
+  const { span, whole } = sinceWipe(entries || [], rev.seq);
+  if (!whole || span.some(hiddenRow)) return true;
+  const back = new Set(span.filter((x) => x.kind === 'withdrawRefund').map((x) => dataOf(x).refs?.withdrawal).filter((id) => typeof id === 'string'));
+  const rows = span.filter((x) => x.kind === 'withdraw' || x.kind === 'withdrawEarly')
+    .map((x) => ({ t: x.ts, status: back.has(dataOf(x).actionId) ? 'refunded' : 'pending' }));
+  return legs.every((l) => holdFarmAt(l.from, holdStartOf(rows.filter((w) => w.t <= l.from), [{ since: 0 }])));
+}
+
+export function legsHorseOk(rev, r, entries) {
+  const legs = (r?.engine?.legs || []).filter((l) => Number.isFinite(l?.from) && Array.isArray(l.heroes) && l.heroes.some((h) => h?.horseFarm !== undefined));
+  if (!legs.length) return true;
+  const { span, wipe, whole } = sinceWipe(entries || [], rev.seq);
+  if (!whole || wipe?.kind === 'accountMoveIn' || span.some((x) => hiddenRow(x) || (maskedRow(x) && x.kind === 'mount'))) return true;
+  const mounts = span.filter((x) => x.kind === 'mount' && dataOf(x).stage === 'act').sort((a, b) => a.seq - b.seq);
+  return legs.every((l) => {
+    const rides = new Map();
+    const farms = new Map();
+    const note = () => { for (const [k, v] of rides) (farms.get(k) || farms.set(k, new Set()).get(k)).add(horseFarmOf(v, l.from)); };
+    const apply = (x) => {
+      const m = dataOf(x).refs || {};
+      for (const [k, v] of rides) if (v.horse === m.horse) rides.delete(k);
+      if (m.on !== undefined && m.on !== 'hero') rides.set(m.on, { horse: m.horse, rarity: m.rarity });
+    };
+    const to = legStateAt(l);
+    let inside = false;
+    for (const x of mounts) {
+      if (!(x.ts <= to)) continue;
+      if (x.ts <= l.from) { apply(x); if (inside) note(); continue; }
+      if (!inside) { note(); inside = true; }
+      apply(x);
+      note();
+    }
+    if (!inside) note();
+    return l.heroes.every((h) => h?.horseFarm === undefined || farms.get(h.id)?.has(h.horseFarm) === true);
+  });
 }
 
 export const AWAY_DAYS_FROM = Date.UTC(2026, 10, 30, 19);
@@ -3541,6 +3827,8 @@ async function huntCheck(u, r, info, draw, ctx, kind) {
   const held = legsHeld === false || chain === false ? false : legsHeld === null || chain === null ? null : true;
   if (held === false) return false;
   if (ctx?.entry && ctx.entries && !legLevelsOk(ctx.entry, r, ctx.entries)) return false;
+  if (ctx?.entry && ctx.entries && !legsHoldOk(ctx.entry, r, ctx.entries)) return false;
+  if (ctx?.entry && ctx.entries && !legsHorseOk(ctx.entry, r, ctx.entries)) return false;
   if (r.dropRolls !== undefined) {
     if (!Array.isArray(r.dropRolls) || json(r.dropRolls.map((x) => x[0])) !== json(r.drops)) return false;
     for (const [, kind, k, items] of r.dropRolls) {
@@ -3861,7 +4149,7 @@ export function saleListOk(x, r, entries) {
   return unsure ? null : true;
 }
 
-const RECORD_KINDS = new Set(['lotteryDraw', 'vigilPrize', 'bossPrize', 'horseBet', 'cupWeek']);
+const RECORD_KINDS = new Set(['lotteryDraw', 'vigilPrize', 'bossPrize', 'horseBet', 'cupWeek', 'seaHunt']);
 
 const actionShaped = (d, kind) => ['stage', 'actionId', 'delta', 'refs', 'draw', 'round'].some((k) => d[k] !== undefined)
   || [PRICES, RULES, STATIC_RULES, PAID].some((t) => Object.hasOwn(t, kind));
@@ -3888,6 +4176,7 @@ function bindWindowOk(act, ad, round, info) {
   if (key) return Number.isFinite(r[key]) && round === drawRound(Math.max(act.ts, r[key]), info);
   if (act.kind === 'cupWeek') return cupWeekOk(r.week) && round === cupWeekRound(r.week, info);
   if (act.kind === 'horseBet') return Number.isSafeInteger(r.day) && round === betRound(r.day, info);
+  if (act.kind === 'seaHunt') return huntEventOk(r.event) && round === huntRound(r.event, info);
   const gap = roundTime(round, info) - act.ts;
   return gap <= BIND_SLACK_MS ? true : gap <= BIND_LATE_MAX_MS ? null : false;
 }
@@ -3908,6 +4197,23 @@ function heroRankFitOk(ctx, fit) {
 export const DESCENT_RANK_FROM = Date.UTC(2026, 11, 8, 13, 0);
 
 const SQUIRE_PROMO_GRACE_MS = 30 * 60e3;
+
+export function bookJoinsOnce(book) {
+  const rooms = new Map((book.rooms || []).map((b) => [b.code, b]));
+  const last = new Map();
+  let unknown = false;
+  for (const j of book.joins) {
+    const prev = last.get(j.lord);
+    if (prev) {
+      const b = prev.room ? rooms.get(prev.room) : null;
+      const out = b && ((Number.isSafeInteger(b.cancelAt) && b.cancelAt >= prev.step && b.cancelAt <= j.step) || (b.kicks || []).some((k) => k.lord === j.lord && k.step >= prev.step && k.step <= j.step));
+      if (prev.room && !b) unknown = true;
+      else if (!out) return false;
+    }
+    last.set(j.lord, j);
+  }
+  return unknown ? null : true;
+}
 
 export function bossJoinsOk(ctx, ev) {
   const entries = ctx?.entries;
@@ -3944,10 +4250,15 @@ function lotteryTicketsOn(x, day) {
   const d = dataOf(x);
   const at = x.kind === 'lottery' ? (d.stage === 'act' ? d.refs : undefined) : d.refs?.lottery;
   if (at === undefined || at === null) return { n: 0, unproven: false };
-  if (typeof at !== 'object' || !Number.isSafeInteger(at.day)) return maskedRow(x) ? null : { n: 0, unproven: false };
+  if (maskedRow(x)) return null;
+  if (typeof at !== 'object' || !Number.isSafeInteger(at.day)) return { n: 0, unproven: false };
   if (at.day !== day) return { n: 0, unproven: false };
-  if (Number.isSafeInteger(at.n)) return { n: at.n, unproven: at.n > 0 && maskedRow(x) };
-  return maskedRow(x) ? null : { n: NaN, unproven: false };
+  if (x.kind === 'lottery' && !lotteryActTimeOk(x)) return { n: NaN, unproven: false };
+  return { n: lotteryCountOk(at.n) ? at.n : NaN, unproven: false };
+}
+
+function lotteryCountOk(n) {
+  return Number.isSafeInteger(n) && n >= 1 && n <= LOTTERY.maxTickets;
 }
 
 export function lotteryTicketsOk(rev, r, entries) {
@@ -3975,8 +4286,9 @@ export function lotteryDayOk(act, entries) {
   if (!d || act.kind !== 'lottery' || d.stage !== 'act' || !Number.isSafeInteger(d.refs?.day)) return true;
   const day = d.refs.day;
   const from = day * 864e5 - 3600e3;
-  const own = Number.isSafeInteger(d.refs.n) ? d.refs.n : 0;
   const actMasked = maskedRow(act);
+  if (!actMasked && !lotteryCountOk(d.refs.n)) return false;
+  const own = actMasked ? 0 : d.refs.n;
   let sum = actMasked ? 0 : own;
   let unsure = actMasked;
   let reached = act.seq === 1 || act.ts < from;
@@ -3987,12 +4299,19 @@ export function lotteryDayOk(act, entries) {
       next = x.seq;
       const t = lotteryTicketsOn(x, day);
       if (t === null || t.unproven) unsure = true;
-      else if (Number.isSafeInteger(t.n)) sum += t.n;
+      else if (Number.isNaN(t.n)) return false;
+      else sum += t.n;
       if (x.seq === 1 || x.ts < from) { reached = true; break; }
     }
   }
   if (sum > LOTTERY.maxTickets) return false;
   return reached && !unsure ? true : null;
+}
+
+export function lotteryActTimeOk(act) {
+  const d = act && !maskedRow(act) ? dataOf(act) : null;
+  if (!d || act.kind !== 'lottery' || d.stage !== 'act' || !Number.isSafeInteger(d.refs?.day)) return true;
+  return Number.isFinite(act.ts) && act.ts >= d.refs.day * 864e5 && act.ts < drawAt(d.refs.day);
 }
 
 const LOTTERY_SLACK_MS = 120e3;
@@ -4090,7 +4409,7 @@ export async function verifyEntry(e, entries, opts = {}) {
   if (opts.mainnet === true && e.kind === 'account_reset') return bad('rule');
 
   const d = dataOf(e);
-  if (e.redacted !== true && d.v === 2 && d.kind !== undefined && d.kind !== e.kind) return bad('chain');
+  if (e.redacted !== true && d.v === 2 && d.kind !== e.kind) return bad('chain');
   if (opts.merkle) {
     const m = await opts.merkle(e, entries).catch(() => null);
     if (m && typeof m === 'object') merkle = m;
@@ -4158,6 +4477,11 @@ export async function verifyEntry(e, entries, opts = {}) {
       if (w === false) return bad('rule');
       if (w === null) { actProven = false; sigWhy ||= 'workyard history not provable'; }
     }
+    if (e.kind === 'castleMerge') {
+      const c = castleMergeHeldOk(e, entries);
+      if (c === false) return bad('rule');
+      if (c === null) { actProven = false; sigWhy ||= 'castles held not provable'; }
+    }
     if (PIECE_CONSUMING_KINDS.has(e.kind) && fusePiecesFreeOk(e, entries) === null) { actProven = false; sigWhy ||= 'piece reuse not provable'; }
     if (e.kind === 'lottery') {
       const t = lotteryDayOk(e, entries);
@@ -4166,12 +4490,21 @@ export async function verifyEntry(e, entries, opts = {}) {
     }
   }
   if (!masked && d.stage === 'act' && e.kind === 'horseLevel' && horseLevelOk(e, entries) === false) return bad('rule');
+  if (!masked && d.stage === 'act' && e.kind === 'horseFusion') {
+    const h = horseFusionInputsOk(e, entries);
+    if (h === false) return bad('rule');
+    if (h === null) { actProven = false; sigWhy ||= 'horse fusion inputs not provable'; }
+  }
   if (!masked && d.stage === 'act' && (e.kind === 'heroRank' || e.kind === 'heroRankFree')) {
     const f = heroRankFromOk(e, entries);
     if (f === false) return bad('rule');
     if (f === null) { actProven = false; sigWhy ||= 'hero rank not provable'; }
   }
-  if (!masked && d.stage === 'act' && e.kind === 'heroReroll' && heroRerollFromOk(e, entries) === false) return bad('rule');
+  if (!masked && d.stage === 'act' && e.kind === 'heroReroll') {
+    const f = heroRerollFromOk(e, entries);
+    if (f === false) return bad('rule');
+    if (f === null) { actProven = false; sigWhy ||= 'hero stats not provable'; }
+  }
   if (!masked && d.stage === 'act' && JOB_ACT_KINDS.has(e.kind) && jobActOk(e, entries) === false) return bad('rule', d.draw?.round);
   if (!masked && d.stage === 'act' && e.kind === 'heroUnstake') {
     const h = heroUnstakeOk(e, entries);
@@ -4179,11 +4512,18 @@ export async function verifyEntry(e, entries, opts = {}) {
     if (h === true && ownRules(d)) actProven = true;
     else if (h === null) sigWhy ||= 'hero stake history not provable';
   }
+  if (!masked && !lotteryActTimeOk(e)) return bad('rule');
+  if (!masked && withdrawIdReused(e, entries)) return bad('duplicate');
   if (!masked && d.v === 2 && d.stage === 'act') {
     const w = grantActWhy(e, d, entries, era);
     if (w === 'untold') { sigOnly = true; sigWhy ||= 'history not provable'; } else if (w) return bad(w, d.draw?.round);
   }
   if (!masked && d.stage === 'act' && chainSigReused(e, d, entries)) return bad('duplicate', d.draw?.round);
+  if (!masked && d.stage === 'act') {
+    const reused = actionIdReused(e, d, entries);
+    if (reused) return bad('duplicate', d.draw?.round);
+    if (reused === null) { sigOnly = true; sigWhy ||= 'action history not provable'; }
+  }
   if (!masked && d.v === 2 && SOL_AUCTION_KINDS.has(e.kind) && plainObj(d.refs) && d.refs.sol !== undefined) {
     const w = await solEntryWhy(e.kind, d);
     if (w) return bad(w);
@@ -4281,6 +4621,7 @@ export async function verifyEntry(e, entries, opts = {}) {
       return done({ status: 'sig', steps, why });
     }
     steps.rule = 'ok';
+    if (rr.withheld !== undefined && !(maskedRow(act) || maskedRow(joustCharge(act, entries)))) return done({ status: 'sig', steps, why: WITHHELD_WHY });
     return duelOk();
   }
   if (d.draw && (Object.hasOwn(STATIC_PAID, e.kind) || e.kind === 'duel')) return bad('draw', Number.isSafeInteger(d.draw.round) ? d.draw.round : undefined);
@@ -4379,6 +4720,11 @@ export async function verifyEntry(e, entries, opts = {}) {
     if (f === false) return bad('rule', round);
     if (f === null) { sigOnly = true; sigWhy ||= 'hero rank not provable'; }
   }
+  if (!masked && act && act.kind === 'heroReroll' && act.redacted !== true && dataOf(act).stage === 'act') {
+    const f = heroRerollFromOk(act, entries);
+    if (f === false) return bad('rule', round);
+    if (f === null) { sigOnly = true; sigWhy ||= 'hero stats not provable'; }
+  }
   if (!masked && act && act.kind === 'gearFusion' && act.redacted !== true && dataOf(act).stage === 'act' && fusePiecesFreeOk(act, entries) === null) {
     sigOnly = true;
     sigWhy ||= 'piece reuse not provable';
@@ -4466,7 +4812,9 @@ export async function verifyEntry(e, entries, opts = {}) {
     const rr = rd.refs || {};
     let ok;
     try {
-      const u = await deriveOutcome(draw.randomness, rule.id ? rule.id(rr) : rd.actionId, rd.kind, rule.count(ar, rr));
+      const n = rule.count(ar, rr);
+      if (!countOk(n)) return bad('count', round);
+      const u = await deriveOutcome(draw.randomness, rule.id ? rule.id(rr) : rd.actionId, rd.kind, n);
       const extra = opts.context ? await opts.context(rd.kind, rr).catch(() => null) : null;
       ok = await rule.check(u, ar, rr, extra, draw, { entries, acct: opts.acct || acctOf(entries), entry: rev, act, info, era, context: opts.context, anchor: opts.anchor, mainnet: opts.mainnet === true });
     } catch {
@@ -4478,8 +4826,10 @@ export async function verifyEntry(e, entries, opts = {}) {
       && ((Array.isArray(rr.heroes) && rr.heroes.length) || (rd.kind === 'mailBox' && ar.mint !== undefined && !!rr.hero))) return bad('pity', round);
     if (paidOk(rd.kind, ar, rr, { entry: rev, act }) === false) return bad('amount', round);
     if (ok === null && rd.kind === 'heroBox' && rr.forced && !entries.some((x) => x.seq === 1)) return done({ status: 'wait', steps, why: 'act', round });
-    if (ok === true) steps.rule = 'ok';
-    else {
+    if (ok === true) {
+      steps.rule = 'ok';
+      if (rr.withheld !== undefined) { sigOnly = true; sigWhy ||= WITHHELD_WHY; }
+    } else {
       sigOnly = true;
       if (RECORD_KINDS.has(rd.kind)) sigWhy = opts.context ? 'record not available' : 'record not read';
       else if (rd.kind === 'pvpReroll' && rr.v === 2) sigWhy = 'list not opened yet';
@@ -4487,7 +4837,11 @@ export async function verifyEntry(e, entries, opts = {}) {
         sigWhy = opts.context ? 'fight record not available' : 'fight record not read';
       }
     }
-    if (ok === true && rr.pityBefore !== undefined && (await pityBroken(rev, rr, entries, info)) === true) return bad('pity', round);
+    if (ok === true && rr.pityBefore !== undefined) {
+      const pb = await pityBroken(rev, rr, entries, info);
+      if (pb === 'count') return bad('count', round);
+      if (pb === true) return bad('pity', round);
+    }
     const hb = ok === true && REWARD_KINDS.has(rd.kind) && rr.heroBefore !== undefined ? heroBeforeOk(rr.heroBefore, entries, rev.seq) : true;
     if (hb === false) return bad('rule', round);
     if (hb === null) { sigOnly = true; sigWhy ||= 'hero before not provable'; }
@@ -4506,6 +4860,8 @@ export async function leafHash(acct, seqFrom, seqTo, headHash) {
 export async function epochHash(epoch, root, count, prevHash) {
   return toHex(await sha256(utf8(`COT-LEDGER-EPOCH-v1\n${epoch}\n${root}\n${count}\n${prevHash}`)));
 }
+
+export const PROOF_PATH_MAX = 64;
 
 export function pathSides(index, count) {
   if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(index) || index < 0 || index >= count) return null;
@@ -4537,6 +4893,7 @@ export async function checkProof(p, entries, seq, acct = null) {
   if (!p.closed) return { status: 'wait', ...out };
   const bad = (why) => ({ status: 'bad', why, ...out });
   if (![p.epoch, p.leafCount, leaf.seqFrom, leaf.seqTo].every(Number.isSafeInteger)) return bad('shape');
+  if (!Array.isArray(p.path) || p.path.length > PROOF_PATH_MAX) return bad('path');
   if (acct && leaf.acct !== acct) return bad('acct');
   if (seq < leaf.seqFrom || seq > leaf.seqTo) return bad('range');
   const run = entries.filter((x) => x.seq >= seq && x.seq <= leaf.seqTo);
@@ -4549,6 +4906,7 @@ export async function checkProof(p, entries, seq, acct = null) {
   if (!sides || sides.length !== p.path.length || sides.some((s, k) => p.path[k].pos !== s)) return bad('shape');
   if ((await epochHash(p.epoch, p.root, p.leafCount, p.prevHash)) !== p.hash) return bad('epoch');
   if (p.epoch >= EPOCH_TS_FROM && !(run.find((x) => x.seq === seq).ts >= p.epoch * EPOCH_MS - EPOCH_TS_SLACK_MS)) return bad('ts');
+  if (p.epoch >= EPOCH_TS_FROM && !(run.find((x) => x.seq === seq).ts < (p.epoch + 1) * EPOCH_MS)) return bad('ts');
   if (run.some((x) => x.seq > seq && x.redacted === true)) return { status: 'unbound', why: 'redacted', ...out };
   return { status: 'ok', ...out };
 }
@@ -4647,16 +5005,29 @@ export async function checkAnchor(p, o = {}) {
     return { status: 'missing', why: 'settled without a signature, no later settled epoch' };
   }
   if (!o.rpc) return o.mainnet ? { status: 'missing', why: 'no RPC to read the anchor' } : { status: 'unchecked', why: 'no RPC to read the anchor' };
-  const res = await o.fetchFn(o.rpc, {
+  const readTx = (commitment) => o.fetchFn(o.rpc, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [a.sig, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 1 }] }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [a.sig, { encoding: 'jsonParsed', commitment, maxSupportedTransactionVersion: 1 }] }),
   });
-  let body;
-  try { body = await res.json(); } catch { return { status: 'fail', why: `RPC answer not readable (HTTP ${res.status})` }; }
-  if (body?.error || (res.ok === false && body?.result == null)) return { status: 'fail', why: `RPC error: ${body?.error?.message || `HTTP ${res.status}`}` };
-  const tx = body?.result;
-  if (!tx) return { status: 'bad', why: 'transaction not found' };
+  const res = await readTx('finalized');
+  const resultOf = async (r) => {
+    let body;
+    try { body = await r.json(); } catch { return { fail: { status: 'fail', why: `RPC answer not readable (HTTP ${r.status})` } }; }
+    if (body?.error || (r.ok === false && body?.result == null)) return { fail: { status: 'fail', why: `RPC error: ${body?.error?.message || `HTTP ${r.status}`}` } };
+    return { tx: body?.result };
+  };
+  const first = await resultOf(res);
+  if (first.fail) return first.fail;
+  const tx = first.tx;
+  if (!tx) {
+    let second;
+    try { second = await resultOf(await readTx('confirmed')); } catch (err) { return { status: 'fail', why: `RPC not reachable: ${err?.message || err}` }; }
+    if (second.fail) return second.fail;
+    const seen = second.tx;
+    if (seen && !seen.meta?.err) return { status: 'pending', why: 'anchor transaction not finalized yet', due: anchorDue(p.epoch) };
+    return { status: 'bad', why: 'transaction not found' };
+  }
   if (tx.meta?.err) return { status: 'bad', why: 'transaction failed' };
   const ins = tx.transaction?.message?.instructions || [];
   let env;

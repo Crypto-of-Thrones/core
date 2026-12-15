@@ -194,6 +194,11 @@ export function takeLogin(rec, streakDay, now = Date.now()) {
   return LOGIN[Math.min(LOGIN.length - 1, Math.max(0, int(streakDay, 0)))];
 }
 
+export function streakRunOf(streakDay, run) {
+  const day = Math.max(0, int(streakDay, 0));
+  return Number.isSafeInteger(run) && run > day && (run - 1) % 7 === day ? run : day + 1;
+}
+
 export function noteVisit(rec, now = Date.now()) {
   const d = dayOf(now);
   if (d === rec.lastDay && rec.c.logins > 0) return false;

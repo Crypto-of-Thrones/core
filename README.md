@@ -81,8 +81,8 @@ node tools/verify/verify.mjs <audit-id> --mainnet --base https://api.cot.gg \
   --rpc https://api.mainnet-beta.solana.com --program Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC \
   --context
 
-# 3b. The same on the public devnet beta
-node tools/verify/verify.mjs <audit-id> --base https://api-beta.cot.gg --rpc https://api.devnet.solana.com
+# 3b. The same, limited to the entries of the last day (a quicker check; a cut run is never final)
+node tools/verify/verify.mjs <audit-id> --mainnet --base https://api.cot.gg --rpc https://api.mainnet-beta.solana.com --program Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC --days 1
 ```
 
 `verify.mjs` downloads the account's public ledger, checks the hash chain, the Merkle proof of
@@ -97,7 +97,7 @@ any hidden entry when the ledger was not read from the official game API, see be
 
 | Flag | Meaning |
 |---|---|
-| `--base URL` | The game server that serves the public ledger (`https://api.cot.gg` on mainnet, `https://api-beta.cot.gg` for the beta) |
+| `--base URL` | The game server that serves the public ledger (`https://api.cot.gg` on mainnet; the beta and devnet servers are for the team only) |
 | `--rpc URL` | Any Solana JSON-RPC endpoint; the anchors are read on chain through it |
 | `--mainnet` | Mainnet rules: `--rpc` is required (and `--program` with the mainnet id, since this tree's build profile pins the devnet one), only `settle_epoch` anchors are accepted, and a hidden entry that moves value exits 3, as does any hidden entry when the ledger was not read from `https://api.cot.gg` (a `--file`, or another `--base`) (every anchor must be read on chain in every mode, see below) |
 | `--acct ACCT` | The account's own id (40 hex characters), needed for the Merkle step and so for the anchor step; the public proof leaves it out, so a run without it exits 3 |
@@ -355,9 +355,8 @@ stays in the reward vault; the name is kept from the first version of the progra
 | Cluster | Solana mainnet-beta (live since 2026-11-20) |
 | Program id | `Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC` |
 | Framework | Anchor 1.2.2, Solana 3.1.10 toolchain (`programs/Anchor.toml`) |
-| Executable hash (`solana-verify get-program-hash`) | `c8285fb24d39fe9565f19192f8dfaf952ed4afbe552cd9426fdc231ab55c308c` (build of core v0.1.11) |
-| SHA-256 of the deployed `cot_core.so` (740,344 bytes) | `d7730788d3cc903dfcc08437aaf0c099c686bc69e37d606024f71fb43229d041` |
-| Program build of this release | `a6052efd769d1663a478ee60bbd6bb9b8b9abca6c28cc2f5e67c185ffebd0653` (SBPF v3), pending the program upgrade through the multisig |
+| Executable hash (`solana-verify get-program-hash`) | `a6052efd769d1663a478ee60bbd6bb9b8b9abca6c28cc2f5e67c185ffebd0653` (build of core v0.1.16, SBPF v3) |
+| SHA-256 of the deployed `cot_core.so` (684,040 bytes) | `3d9080fe3b08c59698d87a275987d5d5d2facab1cae5f2c1a932a70915df3cd2` |
 | Upgrade authority | a Squads multisig vault (2 of 3 signers, 24 hour time lock); read it on chain with `solana program show <program id>` |
 | Devnet beta program | `9Ba34xzmNb9WP8YrhRi2brwnFJLdNsAZrQmgA6FRK5k4` (built with the cargo feature `devnet`) |
 

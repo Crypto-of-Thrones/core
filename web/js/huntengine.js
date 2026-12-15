@@ -5,7 +5,7 @@ import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
 import { REALM_LIVE } from './realmlive.js';
 import { restFedSec, starvingAt, hungerBarMs, hungerSlowAt, squireFeedAt, nextFoodReset, hungerMsLeft } from './homestead.js';
 import { horseFarmMap } from './horses.js';
-import { huntSpan, ruleRateOf, restStep, squirePass, squireModeOf, castleRankOf, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
+import { huntSpan, ruleRateOf, castlesAsOne, restStep, squirePass, squireModeOf, castleRankOf, brokenOf, hitShieldOf, stakeMultOf, PACE_DEFAULT, LIVE_FLOOR, HUNT_MULT } from './huntsim.js';
 
 export const ENGINE_V = 1;
 
@@ -24,12 +24,14 @@ export const MINT_NO_E_AGAIN_FROM = Date.UTC(2026, 11, 11, 14);
 export const mintNoEAt = (from) => (from >= MINT_NO_E_FROM && from < Math.min(MINT_NO_E_UNTIL, MINT_TIER.convertAt))
   || from >= MINT_NO_E_AGAIN_FROM;
 
+export const CASTLE2_FROM = Date.UTC(2026, 11, 14);
+
 export const HOLD_FARM = { pct: 10, days: 7, from: Date.UTC(2026, 11, 10) };
 
-export function holdStartOf(withdrawals, heroes) {
+export function holdStartOf(withdrawals, heroes, at = Infinity) {
   let last = -Infinity;
   for (const w of Array.isArray(withdrawals) ? withdrawals : []) {
-    if (w && Number.isFinite(w.t) && w.status !== 'refunded' && w.status !== 'rejected') last = Math.max(last, w.t);
+    if (w && Number.isFinite(w.t) && w.t <= at && w.status !== 'refunded' && w.status !== 'rejected') last = Math.max(last, w.t);
   }
   if (last > -Infinity) return last;
   let first = Infinity;
@@ -70,7 +72,7 @@ export function heroSnap(h) {
   return out;
 }
 
-export function legInput(heroes, from, to, { live = false, paid, castle = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, squireKill = false, oilUntil = 0, lots = [], realm = null, horseFarm = null, holdFrom = null, pantry = 0 } = {}) {
+export function legInput(heroes, from, to, { live = false, paid, castle = -1, castle2 = -1, autoSend = true, keep = false, hunger = false, squire = false, squireFarm = false, squireKill = false, oilUntil = 0, lots = [], realm = null, horseFarm = null, holdFrom = null, pantry = 0 } = {}) {
   return {
     v: ENGINE_V,
     from,
@@ -80,6 +82,7 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, au
     realm: { emission: realm?.emission ?? REALM_LIVE.emission, index: realm?.index ?? REALM_LIVE.index },
     castle: Number.isInteger(castle) && CASTLES[castle] ? castle : -1,
     ...(Number.isInteger(castle) && CASTLES[castle] ? { castleBonus: CASTLES[castle].bonus } : {}),
+    ...(CASTLES[castle] && Number.isInteger(castle2) && CASTLES[castle2] && from >= CASTLE2_FROM ? { castle2, castle2Bonus: CASTLES[castle2].bonus } : {}),
     farmDays: { ...(realm?.farmDays || FARM.days) },
     autoSend: autoSend !== false,
     keep: !!keep,
@@ -110,9 +113,41 @@ export function castleIndexOf(castles) {
   return -1;
 }
 
+export function castle2IndexOf(castles, at = Date.now()) {
+  const first = castleIndexOf(castles);
+  if (first < 0 || !(at >= CASTLE2_FROM)) return -1;
+  const free = (i) => Number.isInteger(i) && !!CASTLES[i] && (castles.owned[i] || 0) > (i === first ? 1 : 0);
+  if (free(castles.active2)) return castles.active2;
+  for (let i = CASTLES.length - 1; i >= 0; i--) if (free(i)) return i;
+  return -1;
+}
+
+export const castlesServing = (castles, at = Date.now()) => [castleIndexOf(castles), castle2IndexOf(castles, at)].filter((i) => i >= 0);
+
+export const castleServingOf = (castles) => castlesAsOne(...castlesServing(castles).map((i) => CASTLES[i]));
+
+const castlesMax = (at = Date.now()) => (at >= CASTLE2_FROM ? 2 : 1);
+
+export const castleSpare = (castles, i) => (castles?.owned?.[i] || 0) > castlesServing(castles).filter((k) => k === i).length;
+
+export function castleCanServe(castles, i) {
+  const on = castlesServing(castles);
+  return castleSpare(castles, i) && !(on.length >= castlesMax() && Math.min(...on) === i);
+}
+
+export function serveCastleIn(castles, i, best = false) {
+  const on = castlesServing(castles).sort((a, b) => b - a);
+  const max = castlesMax();
+  if (castleSpare(castles, i) && (on.length < max || !best || i > on[max - 1])) on.splice(max - 1, 1, i);
+  on.sort((a, b) => b - a);
+  if (on.length) castles.active = on[0];
+  if (on.length > 1) castles.active2 = on[1];
+}
+
 export function legRules({ castles, squire, boosts, lots, horses, withdrawals, heroes } = {}, hunger = false, at = Date.now()) {
   return {
     castle: castleIndexOf(castles),
+    castle2: castle2IndexOf(castles, CASTLE2_FROM),
     autoSend: castles?.autoSend !== false,
     keep: !!boosts?.keep,
     hunger: !!hunger,
@@ -122,7 +157,7 @@ export function legRules({ castles, squire, boosts, lots, horses, withdrawals, h
     oilUntil: Number.isFinite(boosts?.oil) ? boosts.oil : 0,
     lots: lots || [],
     horseFarm: horseFarmMap(horses, at),
-    holdFrom: holdStartOf(withdrawals, heroes),
+    holdFrom: holdStartOf(withdrawals, heroes, at),
   };
 }
 
@@ -171,8 +206,9 @@ function feedStep(part, at, pantry, meals) {
 export function runLeg(input, heroes = null, tap = null) {
   if (!input || input.v !== ENGINE_V) throw new Error(`hunt engine: unknown input version ${input?.v}`);
   const list = heroes || input.heroes.map((h) => ({ ...h }));
-  const castle = input.castle >= 0 ? CASTLES[input.castle] : null;
-  const castlePay = castleFarmMult(castle && { bonus: castleBonusOf(input) });
+  const second = input.castle >= 0 && input.castle2 >= 0 ? CASTLES[input.castle2] : null;
+  const castle = input.castle >= 0 ? castlesAsOne(CASTLES[input.castle], second) : null;
+  const castlePay = castleFarmMult(castle && { bonus: Math.max(castleBonusOf(input), second ? input.castle2Bonus : 0) });
   const horseMult = horseMultsOf(input);
   const live = !!input.live;
   const q = {};
@@ -323,6 +359,8 @@ function legsWhy(refs) {
     const f = (v) => v === undefined || (t(v) && v > 0 && v <= 1);
     if (leg.realm !== undefined && (!leg.realm || !f(leg.realm.emission) || !f(leg.realm.index))) return 'realm';
     if (leg.castle >= 0 && leg.castleBonus !== undefined && leg.castleBonus !== CASTLES[leg.castle]?.bonus && leg.castleBonus !== RECORDED_CASTLE_BONUS[leg.castle]) return 'castle';
+    if ((leg.castle2 !== undefined || leg.castle2Bonus !== undefined) && (!Number.isInteger(leg.castle2) || !CASTLES[leg.castle2] || !(leg.castle >= 0) || leg.castleBonus === undefined
+      || !(leg.from >= CASTLE2_FROM) || (leg.castle2Bonus !== CASTLES[leg.castle2].bonus && leg.castle2Bonus !== RECORDED_CASTLE_BONUS[leg.castle2]))) return 'castle2';
     if (leg.farmDays !== undefined && !farmDaysKnown(leg.farmDays)) return 'farmDays';
     if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
     if (leg.hunger === true && leg.hungerHunt !== true && !(leg.from < HUNGER_HUNT_FROM)) return 'hunger';
