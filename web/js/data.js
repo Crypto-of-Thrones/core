@@ -96,7 +96,7 @@ export const PASS = {
   target: spendBase(425_000),
   rewards: [
     { paid: [it('potion', 50)], free: null },
-    { paid: [it('ticket', 30)], free: null },
+    { paid: [it('potion', 100)], free: null },
     { paid: [it('train', 1)], free: null },
     { paid: [it('potion', 250)], free: null },
     { paid: [it('summon', 1)], free: null },
@@ -106,7 +106,7 @@ export const PASS = {
     { paid: [it('cosmetic', 1, { id: 'bn_forest' })], free: null },
     { paid: [it('summon', 1)], free: null },
     { paid: [it('cosmetic', 1, { id: 'sunName' })], free: null },
-    { paid: [it('ticket', 40)], free: null },
+    { paid: [it('potion', 133)], free: null },
     { paid: [it('train', 1)], free: null },
     { paid: [it('cosmetic', 1, { id: 'av_goldcrown' })], free: null },
     { paid: [it('summon', 1)], free: null },
@@ -115,7 +115,7 @@ export const PASS = {
     { paid: [it('potion', 80)], free: null },
     { paid: [it('cosmetic', 1, { id: 'dragonbane' })], free: null },
     { paid: [it('summon', 1)], free: null },
-    { paid: [it('ticket', 50)], free: null },
+    { paid: [it('potion', 167)], free: null },
     { paid: [it('train', 1)], free: null },
     { paid: [it('boat', 1, { tier: 'rare' })], free: null },
     { paid: [it('cosmetic', 1, { id: 'ember' })], free: null },
@@ -627,6 +627,8 @@ export const GEAR_SLOTS = {
   weapon: { label: t('data.gearSlots.weapon.label', null, 'Weapon'), place: t('data.gearSlots.weapon.place', null, 'Hand'),  icon: 'sword' },
 };
 export const GEAR_POWER = { atk: 3, def: 2, hp: 2 };
+export const GEAR_REPAIR = { days: 10, atPct: 90, maxPick: 100, cost: { common: 20, uncommon: 40, rare: 60, epic: 80, legendary: 100, mythic: 120 } };
+export const GEAR_WEAR_FROM = Date.UTC(2026, 11, 16, 12, 0);
 export const EQUIP_COOL = { hours: 12 };
 export const GEAR = {
   helm: {
@@ -681,6 +683,9 @@ export const HORSE_MYTHIC_FARM_OLD = 10;
 export const mythicFarmAt = (ts) => (ts < HORSE_MYTHIC_FARM20_FROM ? HORSE_MYTHIC_FARM_OLD : HORSE_MYTHIC.farm);
 export const HORSE_FUSION = { count: 4, from: 'legendary', to: 'mythic', fee: 50000 };
 
+export const GEAR_SET_FARM = { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5, mythic: 10 };
+export const GEAR_SET_FROM = Date.UTC(2026, 11, 26);
+
 export const HOMESTEAD = {
   summon: { cost: 2500, batches: [1, 5, 10], start: 0, cap: 100 },
   crew: { cap: 100 },
@@ -706,8 +711,8 @@ export const HOMESTEAD = {
     turnip:  { name: t('data.homestead.crop.turnip', null, 'Turnip'),   minutes: 90,  yield: 5, value: 4, color: '#c98ab8' },
     cabbage: { name: t('data.homestead.crop.cabbage', null, 'Cabbage'), minutes: 120, yield: 4, value: 6, color: '#7fb97a' },
     onion:   { name: t('data.homestead.crop.onion', null, 'Onion'),     minutes: 180, yield: 6, value: 5, color: '#e0a35a' },
-    flax:    { name: t('data.homestead.crop.flax', null, 'Flax'),       minutes: 240, yield: 3, value: 12, color: '#7fa7e0', retired: true },
-    hops:    { name: t('data.homestead.crop.hops', null, 'Hops'),       minutes: 480, yield: 3, value: 20, color: '#9fd35f', retired: true },
+    flax:    { name: t('data.homestead.crop.flax', null, 'Flax'),       minutes: 240, yield: 3, value: 12, color: '#7fa7e0' },
+    hops:    { name: t('data.homestead.crop.hops', null, 'Hops'),       minutes: 480, yield: 3, value: 20, color: '#9fd35f' },
   },
   wood: 2,
   trees: {
@@ -733,6 +738,8 @@ export const HOMESTEAD = {
     mill:    { name: t('data.homestead.bld.mill', null, 'Mill'),       wood: 600,  minutes: 720 },
     bakery:  { name: t('data.homestead.bld.bakery', null, 'Bakery'),   wood: 900,  minutes: 1080, needs: 'mill' },
     kitchen: { name: t('data.homestead.bld.kitchen', null, 'Kitchen'), wood: 1200, minutes: 1440 },
+    brewery: { name: t('data.homestead.bld.brewery', null, 'Brewery'), wood: 1200, minutes: 1440 },
+    tailor:  { name: t('data.homestead.bld.tailor', null, 'Tailor'),   wood: 1200, minutes: 1440 },
   },
   grain: ['barley', 'rye', 'oats'],
   recipes: {
@@ -743,6 +750,8 @@ export const HOMESTEAD = {
     stew:    { name: t('data.homestead.good.stew', null, 'Fish Stew'),         at: 'kitchen', minutes: 20, in: { fish: 2, onion: 1, bread: 1 }, out: 2, energy: 24 },
     catfeast:  { name: t('data.homestead.good.catfeast', null, 'Catfish Feast'),     at: 'kitchen', minutes: 30, in: { catfish: 1 }, out: 8, energy: 20 },
     sturfeast: { name: t('data.homestead.good.sturfeast', null, 'Sturgeon Banquet'), at: 'kitchen', minutes: 45, in: { sturgeon: 1 }, out: 20, energy: 30 },
+    beer:    { name: t('data.homestead.good.beer', null, 'Beer'),       at: 'brewery', minutes: 15, in: { barley: 3, hops: 3 }, out: 1 },
+    clothes: { name: t('data.homestead.good.clothes', null, 'Clothes'), at: 'tailor',  minutes: 30, in: { flax: 4 }, out: 1 },
   },
   batches: [1, 5, 10],
   batchesFree: 10,
@@ -894,13 +903,13 @@ export const MARKET = {
   heroFloorMint: { epic: 3000, legendary: 5000, mythic: 10000 },
   horseFloor: { common: 500, uncommon: 1000, rare: 2000, epic: 3000, legendary: 5000 },
   horseFloorMythic: 50000,
-  gearFloor: { common: 200, uncommon: 400, rare: 600, epic: 800, legendary: 1000, mythic: 1200 },
+  gearFloor: { common: 50, uncommon: 100, rare: 150, epic: 200, legendary: 400, mythic: 1000 },
   jewelFloor: {
-    common: [100, 150, 200, 250],
-    rare: [1000, 1200, 1500, 2000],
-    epic: [2000, 2200, 2500, 3000],
-    legendary: [4000, 4200, 4500, 5000],
-    mythic: [6000, 7000, 8000, 9000],
+    common: [100, 100, 100, 100],
+    rare: [200, 200, 200, 200],
+    epic: [400, 400, 400, 400],
+    legendary: [800, 800, 800, 800],
+    mythic: [1600, 1600, 1600, 1600],
   },
   gemFloor: { common: 50, rare: 100, epic: 300, legendary: 500, mythic: 3000 },
   horseTrade: true,

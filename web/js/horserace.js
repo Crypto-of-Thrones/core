@@ -19,6 +19,8 @@ export const PLACE_PAY = Object.freeze([250, 150, 100]);
 
 export const TOP3_FROM = Date.UTC(2026, 11, 4, 15, 0);
 
+export const STAKE_BACK_FROM = Date.UTC(2026, 11, 16, 15, 0);
+
 export const placePay = (place, lockedAt) => (lockedAt >= TOP3_FROM ? PLACE_PAY[place] ?? 0 : place === 0 ? RACE.prize : 0);
 
 export const RACE_ART = Object.freeze({ w: 384, h: 288, ms: 70 });

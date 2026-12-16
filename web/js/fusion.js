@@ -2,6 +2,7 @@ import { HEROES, RARITIES, FUSION, isMintTier, mintCost } from './data.js';
 import { pickHero } from './summon.js';
 import { t } from './i18nsafe.js';
 import { isTrial, trialBlock } from './trial.js';
+import { freeHeroBlock, isFreeHero } from './freehero.js';
 
 const ORDER = Object.keys(RARITIES);
 
@@ -18,6 +19,7 @@ export const FUSION_MAX_PICK = 125 * FUSION.size;
 
 export function fuseBlock(hero) {
   if (isTrial(hero)) return trialBlock(hero, 'fuse');
+  if (isFreeHero(hero)) return freeHeroBlock(hero, 'fuse');
   if (!canFuseRarity(HEROES[hero.key].rarity)) return t('fusion.block.rarity', { rarity: RARITIES[HEROES[hero.key].rarity].label }, '{rarity} mercenaries cannot be fused.');
   if (hero.joust) return t('authority.reason.joustQueue', null, 'This mercenary is enrolled in the Joust queue. Leave the queue first.');
   if (hero.status === 'work') return t('fusion.block.hunting', null, 'Hunting. Bench it in Mercenaries first.');

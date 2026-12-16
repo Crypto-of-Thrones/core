@@ -6,6 +6,18 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.18] - 2026-12-16
+
+### Changed
+
+- **Verifier**: changed `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/fixtures/replay-hunt-golden.json`.
+- **Rules**: changed `web/js/data.js`, `web/js/fusion.js`, `web/js/gear.js`, `web/js/horserace.js`, `web/js/huntengine.js`, `web/js/tasks.js`; added `web/js/freehero.js`, `web/js/gearset.js`.
+
+### Fixed
+
+- External reports, listed with their researchers in the release notes.
+
 ## [0.1.17] - 2026-12-15
 
 ### Changed

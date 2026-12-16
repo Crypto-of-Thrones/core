@@ -20,8 +20,10 @@ import { HERO_RANK, rollRankUp } from './herorank.js';
 import { HERO_STAKE, heroStakeTier } from './herostake.js';
 import { GEAR_FUSION, rollFuse, fuseGroups, GEAR_UPGRADE, upgradeRefsOk, upgradeCollectOk } from './gearfusion.js';
 import { pieceSlots, slotMentionBefore, SLOT_RESTATE_KINDS } from './gearfusion.js';
+import { GEAR_REPAIR, GEAR_WEAR_FROM } from './data.js';
+import { GEAR_LIFE_MS, gearRepairPrice } from './gear.js';
 import { isId, GEAR_UPGRADE_PAID_FROM } from './gear.js';
-import { RACE as HORSE_RACE, WIN_PER_ENTRY, TOP3_FROM, placePay, HORSE_LEVEL, fieldOk, pickWinner, raceOrder, raceDay as horseRaceDay, raceSeal, levelCost } from './horserace.js';
+import { RACE as HORSE_RACE, WIN_PER_ENTRY, TOP3_FROM, STAKE_BACK_FROM, placePay, HORSE_LEVEL, fieldOk, pickWinner, raceOrder, raceDay as horseRaceDay, raceSeal, levelCost } from './horserace.js';
 import { CUP, CUP_HORSE_WEEK, CUP_POOL, cupCloseHero, cupHorseOk, cupPoolWeek, cupPoolPay, cupRun, cupPay, cupDivision, cupDivisionOk, fighterOk as cupFighterOk, testSizeOk as cupTestSizeOk, CUP_WEEK, cupCloseAt, cupOpenAt, cupWeekId, cupWeekPlace, cupWeekRound, cupWeekRun, cupWeekSeal, sizeOk as cupSizeOk, weekOk as cupWeekOk } from './cup.js';
 import { BET, betPayout, openAt as betOpenAt, closeAt as betCloseAt, betRaceId, betResult, betRound, betSeal, laneOk as betLaneOk, stakeOk as betStakeOk } from './horsebet.js';
 import { huntBoatOk, huntDrawId, huntEvent, huntEventOk, huntOpen, huntResult, huntRound, huntSeal } from './seahunt.js';
@@ -75,9 +77,11 @@ import { VIGIL_DRAW, fightOutcome, vigilDrawId, fightStartOf } from './raidrules
 import { routeOf, rollVoyage, FORGE_MAX } from './expedition.js';
 import { rollWorkers, rollCatch, FISH_DRAW, taskYield } from './homestead.js';
 import { foalSex, foalCoat } from './horses.js';
+import { SET_SLOTS, SET_LIFE_MS, setRarityOf } from './gearset.js';
 import { horseFarmOf } from './horses.js';
 import { RECRUIT_GRANT } from './data.js';
 import { EXPEDITION } from './data.js';
+import { GEAR_SET_FARM } from './data.js';
 import { rewardOf, seasonOf } from './passrules.js';
 import { payAmount, usdCentsOf } from './grant.js';
 import { checkClaimRef } from './claimref.js';
@@ -86,6 +90,7 @@ import { solEntryKey, solEntrySig, solEntryWhy, solEventWallets, solEventsWhy } 
 import { DESCENT, STAGES, isBossFloor, stageOf, waveSize } from './descentsim.js';
 import { voyageMs } from './expedition.js';
 import { forgeLevelOf } from './expedition.js';
+import { releaseOf } from './trial.js';
 
 const json = (x) => JSON.stringify(x);
 const gatedPair = (x) => Array.isArray(x) && x.length === 2 && Number.isSafeInteger(x[1]) && spendGated(x[0], x[1]);
@@ -241,6 +246,10 @@ export const BOSS_BEACONS_FROM = Date.UTC(2026, 10, 17, 2, 0);
 export const BANNED_WITHHOLD_FROM = Date.UTC(2026, 11, 15, 8, 0, 55, 524);
 export const WITHHELD_WHY = 'prize withheld (ban not provable from the ledger)';
 const withheldOk = (r, ctx) => r.withheld === 'banned' && ctx?.entry?.ts >= BANNED_WITHHOLD_FROM;
+export const VERIFIER_GAPS_A_FROM = Date.UTC(2026, 11, 17);
+const gapsA = (x) => Number.isFinite(x?.ts) && x.ts >= VERIFIER_GAPS_A_FROM;
+export const CASTLE_SALE_OFF_FROM = VERIFIER_GAPS_A_FROM;
+export const DEVNET_ONLY_KINDS = new Set(['betaGrant', 'coinFaucet']);
 export const CRY1054_FROM = Date.UTC(2026, 11, 5);
 export { WB_POOL_CAP_FROM } from './worldboss.js';
 export { WB_PRIZE_FROM } from './worldboss.js';
@@ -756,7 +765,8 @@ export const RULES = {
       const won = winner === a.lane;
       const order = raceOrder(a.field, winner, u[1], a.levels);
       return r.winner === winner && json(r.order) === json(order) && r.won === won && r.pay === milli(placePay(order.indexOf(a.lane), a.lockedAt))
-        && r.day === a.day && r.pool === undefined;
+        && r.day === a.day && r.pool === undefined
+        && (r.roiRe === undefined || (a.lockedAt >= HORSE_RACE_STAKE_BACK_FROM && r.roiRe === r.pay && r.pay === a.costs[a.lane]));
     },
   },
   cup: {
@@ -892,7 +902,7 @@ export const RULES = {
   dailyChest: {
     count: () => 1,
     check: (u, a, r, extra, draw, ctx) => !(ctx?.act && chestDayTwin(ctx.act, ctx.entries || [])) && chestPick(u[0], a.day, a.plan ?? null, a.pick ?? 1).kind === r.chest
-      && ((a.pick ?? 1) >= CHEST_PICK || beforeJoustCut(ctx?.act?.ts ?? ctx?.entry?.ts)),
+      && ((a.pick ?? 1) >= CHEST_PICK || ((a.pick ?? 1) >= 3 && beforeTicketCut(ctx?.act?.ts ?? ctx?.entry?.ts)) || beforeJoustCut(ctx?.act?.ts ?? ctx?.entry?.ts)),
   },
   offer: {
     count: (a) => 3 * heroTotal(a.rolls),
@@ -1609,11 +1619,12 @@ export function passItemsOk(a, ts) {
   if (Array.isArray(a?.claims) && new Set(a.claims.map(json)).size !== a.claims.length) return false;
   const claims = Array.isArray(a?.claims) ? a.claims.map((c) => (Array.isArray(c) ? [c[1], c[2], c[0]] : [])) : [[a?.level, a?.track, a?.season ?? 1]];
   const old = beforeJoustCut(ts);
+  const oldTicket = beforeTicketCut(ts);
   const want = [];
   for (const [level, track, season] of claims) {
     const items = Number.isSafeInteger(level) && Number.isSafeInteger(season) && season >= 1 && (track === 'free' || track === 'paid') ? rewardOf(level, track, season) : null;
     if (!items) return false;
-    const was = old && season === 1 && track === 'paid' ? PASS_S1_BEFORE_CRY1260[level] : null;
+    const was = season === 1 && track === 'paid' ? (old && PASS_S1_BEFORE_CRY1260[level]) || (oldTicket && PASS_S1_BEFORE_CRY1359[level]) || null : null;
     want.push(...items.map((w, j) => ({ w, was: was && was.length === items.length ? was[j] : null })));
   }
   const got = a?.items;
@@ -1832,7 +1843,10 @@ function filedLetter(x, id) {
   let m;
   switch (x.kind) {
     case 'mail':
-      return d.stage === 'deliver' && f.letter === id ? { from: f.from, box: f.box, herobox: f.herobox, mint: f.mint, top: f.top, hero: f.hero, summons: f.summons } : null;
+      return d.stage === 'deliver' && f.letter === id ? {
+        from: f.from, box: f.box, herobox: f.herobox, mint: f.mint, top: f.top, hero: f.hero, summons: f.summons,
+        coin: { amount: f.amount, to: f.to, train: f.train, heroRoll: f.heroRoll },
+      } : null;
     case 'inviteMilestone':
       return listed && (m = /^milestone:(\d+):(\d+)$/.exec(id)) && Number(m[1]) === f.need ? { from: 'milestone', box: f.boxes?.[Number(m[2])] } : null;
     case 'bossPrize':
@@ -1879,6 +1893,28 @@ export function mailLetterOk(a, r, ctx) {
     return (a.top ?? null) === (top ?? null);
   }
   return unsure ? null : false;
+}
+
+export function mailOpenWhy(e, entries) {
+  const d = dataOf(e);
+  const r = d.refs || {};
+  if (typeof r.letter !== 'string' || !r.letter || !Array.isArray(entries)) return 'untold';
+  const back = entries.filter((x) => x.seq < e.seq).sort((x, y) => y.seq - x.seq);
+  const i = back.findIndex((x) => x.kind === 'account_reset');
+  for (const x of i < 0 ? back : back.slice(0, i)) {
+    if (x.redacted === true && (x.data == null || x.data === 'null')) return 'untold';
+    if (!LETTER_SOURCE_KINDS.has(x.kind)) continue;
+    if (x.redacted === true || showsMaskText(dataOf(x))) return 'untold';
+    let c;
+    try { c = filedLetter(x, r.letter); } catch { return 'untold'; }
+    if (!c) continue;
+    if (!c.coin) return 'untold';
+    const k = c.coin;
+    if (!Number.isSafeInteger(k.amount) || k.amount < 0 || typeof k.to !== 'string') return 'untold';
+    if (r.from !== c.from || (r.train ?? null) !== (k.train ?? null) || (r.heroRoll ?? null) !== (k.heroRoll ?? null)) return 'rule';
+    return movesExactly(d, k.amount ? { [k.to]: k.amount } : {}) ? null : 'amount';
+  }
+  return 'untold';
 }
 
 const milli = (coins) => Math.round(coins * 1000);
@@ -1962,10 +1998,22 @@ const beforeJoustCut = (ts) => !(Number.isFinite(ts) && ts >= JOUST_VOUCHER_CUT)
 
 const PASS_S1_BEFORE_CRY1260 = Object.freeze({ 4: [{ kind: 'joust', n: 30 }], 16: [{ kind: 'joust', n: 40 }] });
 
+export const FREE_TICKET_CUT = Date.UTC(2026, 11, 16, 0, 0);
+
+const beforeTicketCut = (ts) => !(Number.isFinite(ts) && ts >= FREE_TICKET_CUT);
+
+const PASS_S1_BEFORE_CRY1359 = Object.freeze({ 2: [{ kind: 'ticket', n: 30 }], 12: [{ kind: 'ticket', n: 40 }], 21: [{ kind: 'ticket', n: 50 }] });
+
 export const RAID_PRICE_FROM = Date.UTC(2026, 11, 2, 12, 0);
 
 export const GEAR_UPGRADE_FROM = Date.UTC(2026, 11, 3, 20, 0);
 export { GEAR_UPGRADE_PAID_FROM };
+export { GEAR_WEAR_FROM };
+const gearRepairRefsOk = (a) => Array.isArray(a.pieces) && a.pieces.length >= 1 && a.pieces.length <= GEAR_REPAIR.maxPick
+  && a.pieces.every((p) => p && isId(p.piece) && SLOTS.includes(p.slot) && Object.hasOwn(GEAR_REPAIR.cost, p.rarity)
+    && (p.forge === undefined || (Number.isSafeInteger(p.forge) && p.forge >= 1 && p.forge <= GEAR_UPGRADE.max))
+    && Number.isSafeInteger(p.left) && p.left >= 0 && p.left * 100 <= GEAR_LIFE_MS * GEAR_REPAIR.atPct)
+  && new Set(a.pieces.map((p) => p.piece)).size === a.pieces.length;
 const gearUpgradeEra = (act) => !(Number.isFinite(act?.ts) && act.ts < GEAR_UPGRADE_FROM);
 export const HORSE_FUSION_FROM = Date.UTC(2026, 11, 9, 21, 0);
 const horseFusionRefsOk = (a) => Array.isArray(a.horsesIn) && a.horsesIn.length === HORSE_FUSION.count
@@ -2161,6 +2209,12 @@ export function gearFusePiecesOk(act, entries) {
   return gearPiecesGivenOk(act, entries, (i) => (Array.isArray(a.slotsIn) ? a.slotsIn[i] : undefined), { rarity: a.rarity, ...(tierEra ? { tier: 0 } : {}) });
 }
 
+export function gearRepairPiecesOk(act, entries) {
+  const list = dataOf(act).refs?.pieces;
+  if (!Array.isArray(list)) return null;
+  return gearPiecesGivenOk(act, entries, (i) => list[i]?.slot, (i) => ({ rarity: list[i]?.rarity, tier: list[i]?.forge || 0 }), list.map((p) => p?.piece));
+}
+
 function pieceFacts(rows, id, actSeq) {
   let told;
   let at = 0;
@@ -2185,24 +2239,24 @@ function pieceFacts(rows, id, actSeq) {
   return again ? undefined : told;
 }
 
-function gearPiecesGivenOk(act, entries, slotOf, want) {
-  const a = dataOf(act).refs || {};
-  if (!Array.isArray(a.piecesIn) || !a.piecesIn.every(isId)) return null;
+function gearPiecesGivenOk(act, entries, slotOf, want, ids = dataOf(act).refs?.piecesIn) {
+  if (!Array.isArray(ids) || !ids.every(isId)) return null;
   const { rows, told } = spanTold(entries, act.seq);
   const movedIn = sinceWipe(entries, act.seq).wipe?.kind === 'accountMoveIn';
   const readable = rows.filter((x) => !hiddenRow(x));
-  const found = pieceSlots(readable, a.piecesIn);
+  const found = pieceSlots(readable, ids);
   const bySeq = new Map(readable.map((x) => [x.seq, x]));
   let unsure = !told;
   let broken = false;
-  for (const [i, id] of a.piecesIn.entries()) {
+  for (const [i, id] of ids.entries()) {
+    const w = typeof want === 'function' ? want(i) : want;
     const at = slotMentionBefore(found, id, act.seq);
     if (at && !maskedRow(bySeq.get(at[0]))) {
       const slot = slotOf(i);
       if (slot !== undefined && at[1] !== slot) broken = true;
       const f = pieceFacts(readable, id, act.seq);
       if (!f) unsure = true;
-      else if (f.rarity !== want.rarity || (want.tier !== undefined && f.tier !== want.tier)) broken = true;
+      else if (f.rarity !== w.rarity || (w.tier !== undefined && f.tier !== w.tier)) broken = true;
       continue;
     }
     if (at || movedIn || readable.some((x) => { try { return JSON.stringify(dataOf(x).refs ?? null).includes(JSON.stringify(id)); } catch { return true; } })) unsure = true;
@@ -2228,6 +2282,8 @@ export function fusePiecesFreeOk(act, entries) {
 export const HORSE_RACE_FROM = Date.UTC(2026, 11, 3, 22, 0);
 
 export const HORSE_RACE_TOP3_FROM = TOP3_FROM;
+
+export const HORSE_RACE_STAKE_BACK_FROM = STAKE_BACK_FROM;
 
 export const HORSE_LEVEL_FROM = Date.UTC(2026, 11, 3, 22, 30);
 
@@ -2492,6 +2548,8 @@ const PRICES = {
     return d.from !== 'war' && GEAR_UPGRADE.cost[a.rarity] ? milli(priced(GEAR_UPGRADE.cost[a.rarity], d)) : NaN;
   },
   gearUpgradeCollect: (a, d, act) => (gearUpgradeEra(act) && upgradeCollectOk(a) && !(Number.isFinite(act?.ts) && act.ts < a.end) ? 0 : NaN),
+  gearRepair: (a, d, act) => (!(Number.isFinite(act?.ts) && act.ts < GEAR_WEAR_FROM) && d.from !== 'war' && gearRepairRefsOk(a)
+    ? milli(priced(gearRepairPrice(a.pieces), d)) : NaN),
   horseFusion: (a, d, act) => (!(Number.isFinite(act?.ts) && act.ts < HORSE_FUSION_FROM) && horseFusionRefsOk(a)
     ? milli(priced(HORSE_FUSION.fee, d)) : NaN),
   castleMerge: (a, d, act) => (!(Number.isFinite(act?.ts) && act.ts < CASTLE_MERGE_FROM) && castleMergeRefsOk(a) ? 0 : NaN),
@@ -3118,10 +3176,11 @@ export const STATIC_RULES = {
       if (r.p2p !== undefined && (r.p2p !== true || r.roiInv === undefined || r.inviteLink !== undefined
         || !Number.isSafeInteger(r.salesOff) || r.salesOff < 0)) return false;
       if (r.p2p === undefined && r.salesOff !== undefined) return false;
+      if (r.roiRecycled !== undefined && (r.p2p !== true || !Number.isSafeInteger(r.roiRecycled) || r.roiRecycled < 0)) return false;
       if (r.roiOut === undefined) return null;
       if (r.roiInv !== undefined) {
         const ts = x?.ts;
-        const inv = r.inviteLink === true ? 0 : r.p2p === true ? r.price - r.salesOff : r.price;
+        const inv = r.inviteLink === true ? 0 : r.p2p === true ? r.price - r.salesOff - (r.roiRecycled || 0) : r.price;
         return d?.from === 'wallet' && Number.isSafeInteger(r.price) && r.price > 0 && r.roiInv === inv && r.roiInv >= 0
           && Number.isSafeInteger(ts) && r.roiTax === Math.round(taxOf(r.price / 1000, ts) * 1000)
           && Number.isSafeInteger(r.roiPass) && r.roiPass >= 0 && r.roiOut === Math.max(0, Math.min(r.price - r.roiTax, r.roiPass));
@@ -3787,6 +3846,53 @@ export function legsHorseOk(rev, r, entries) {
   });
 }
 
+export function legsGearOk(rev, r, entries) {
+  const legs = (r?.engine?.legs || []).filter((l) => Number.isFinite(l?.from) && Array.isArray(l.heroes) && l.heroes.some((h) => h?.gearFarm !== undefined));
+  if (!legs.length) return true;
+  const { span, wipe, whole } = sinceWipe(entries || [], rev.seq);
+  if (!whole || wipe?.kind === 'accountMoveIn' || span.some((x) => hiddenRow(x) || (maskedRow(x) && (x.kind === 'equip' || x.kind === 'gearRepair')))) return true;
+  const rows = span.filter((x) => (x.kind === 'equip' || x.kind === 'gearRepair') && dataOf(x).stage === 'act').sort((a, b) => a.seq - b.seq);
+  return legs.every((l) => {
+    const worn = new Map();
+    const filled = new Map();
+    const sets = new Map();
+    const note = () => {
+      for (const [m, slots] of worn) {
+        const set = setRarityOf(SET_SLOTS.map((s) => slots.get(s)?.rarity));
+        if (!set) continue;
+        const bound = Math.min(...SET_SLOTS.map((s) => Math.max(filled.get(slots.get(s).piece) ?? -Infinity, GEAR_WEAR_FROM) + SET_LIFE_MS));
+        (sets.get(m) || sets.set(m, []).get(m)).push([GEAR_SET_FARM[set], bound]);
+      }
+    };
+    const apply = (x) => {
+      const refs = dataOf(x).refs || {};
+      if (x.kind === 'gearRepair') {
+        for (const p of Array.isArray(refs.pieces) ? refs.pieces : []) if (p?.piece != null) filled.set(p.piece, x.ts);
+        return;
+      }
+      for (const p of Array.isArray(refs.pieces) ? refs.pieces : [refs]) {
+        const off = p?.off ?? refs.off;
+        if (off !== undefined) worn.get(off)?.delete(p?.slot);
+        else if (refs.on !== undefined) {
+          if (p?.piece != null) filled.set(p.piece, x.ts);
+          if (refs.on !== 'hero') (worn.get(refs.on) || worn.set(refs.on, new Map()).get(refs.on)).set(p?.slot, { rarity: p?.rarity, piece: p?.piece });
+        }
+      }
+    };
+    const to = legStateAt(l);
+    let inside = false;
+    for (const x of rows) {
+      if (!(x.ts <= to)) continue;
+      if (x.ts > l.from && !inside) { note(); inside = true; }
+      apply(x);
+      if (inside) note();
+    }
+    if (!inside) note();
+    return l.heroes.every((h) => h?.gearFarm === undefined
+      || sets.get(h.id)?.some(([farm, bound]) => farm === h.gearFarm && !(h.gearUntil > bound)) === true);
+  });
+}
+
 export const AWAY_DAYS_FROM = Date.UTC(2026, 10, 30, 19);
 const DAY_MS = 86400e3;
 
@@ -3803,11 +3909,24 @@ export function legsCutOk(kind, r) {
   return true;
 }
 
+export const LEG_FIELDS_FROM = Object.freeze({
+  squireRest: Date.UTC(2026, 10, 21, 18, 18, 34, 763),
+  castleRarity: Date.UTC(2026, 10, 28, 21, 17, 20, 344),
+  shieldFarm: Date.UTC(2026, 11, 1, 19, 41, 20, 373),
+});
+
+export function legFieldMissing(leg) {
+  if (!leg || !Number.isFinite(leg.from)) return null;
+  for (const [k, cut] of Object.entries(LEG_FIELDS_FROM)) if (leg.from > cut && leg[k] !== true) return k;
+  return null;
+}
+
 async function huntCheck(u, r, info, draw, ctx, kind) {
   if (r.engine === undefined && !(legacyOk(ctx) && draw && roundTime(draw.round, info) < HUNT_ENGINE_FROM)) return false;
   if (!legacyOk(ctx) && (r.fixed !== true || (r.engine?.legs || []).some((l) => l?.farmDays === undefined || isFarmDaysTable0(l.farmDays) || (l?.castle >= 0 && l.castleBonus === undefined)))) return false;
   const unit = (v) => Number.isFinite(v) && v > 0 && v <= 1;
   if (!legacyOk(ctx) && ((r.engine?.legs || []).some((l) => !(l?.realm && unit(l.realm.emission) && unit(l.realm.index))) || (r.live && r.live.floor !== HUNT_MULT))) return false;
+  if (!legacyOk(ctx) && (r.engine?.legs || []).some(legFieldMissing)) return false;
   if (Array.isArray(r.drops) && r.drops.length && r.dropRolls === undefined) return false;
   if ((r.engine?.legs || []).some((l) => l?.oilUntil > 0)) return false;
   if ((r.engine?.legs || []).some((l) => legHeroesBad(l?.heroes, l?.from))) return false;
@@ -3829,6 +3948,7 @@ async function huntCheck(u, r, info, draw, ctx, kind) {
   if (ctx?.entry && ctx.entries && !legLevelsOk(ctx.entry, r, ctx.entries)) return false;
   if (ctx?.entry && ctx.entries && !legsHoldOk(ctx.entry, r, ctx.entries)) return false;
   if (ctx?.entry && ctx.entries && !legsHorseOk(ctx.entry, r, ctx.entries)) return false;
+  if (ctx?.entry && ctx.entries && !legsGearOk(ctx.entry, r, ctx.entries)) return false;
   if (r.dropRolls !== undefined) {
     if (!Array.isArray(r.dropRolls) || json(r.dropRolls.map((x) => x[0])) !== json(r.drops)) return false;
     for (const [, kind, k, items] of r.dropRolls) {
@@ -4060,6 +4180,235 @@ export function withdrawRefundOk(x, entries) {
   if (r.amount !== q.amount || r.nonce !== q.nonce || r.lotsHash !== q.lotsHash || (r.from === 'sales') !== (q.from === 'sales')
     || !movesExactly(dataOf(x), { [pocket]: q.amount })) return false;
   return twin.length ? null : true;
+}
+
+
+const REFUND_POCKETS = ['warBal', 'chest', 'bot'];
+
+const debitsOf = (od) => Object.fromEntries(REFUND_POCKETS.filter((k) => Number(od?.delta?.[k]) < 0).map((k) => [k, -od.delta[k]]));
+
+const sumOf = (o) => Object.values(o).reduce((t, n) => t + n, 0);
+
+function namedOrigin(entries, seq, hash, kind, actionId) {
+  const o = Number.isSafeInteger(seq) ? entries.find((x) => x.seq === seq) : undefined;
+  if (!o || hiddenRow(o) || maskedRow(o)) return 'untold';
+  return o.hash === hash && o.kind === kind && dataOf(o).actionId === actionId ? o : 'rule';
+}
+
+function breedBackTo(paid, amount) {
+  const out = {};
+  let left = amount;
+  for (const k of REFUND_POCKETS) {
+    if (!(left > 0) || !(paid[k] > 0)) continue;
+    out[k] = Math.min(left, paid[k]);
+    left -= out[k];
+  }
+  return out;
+}
+
+export function pvpRankWhy(e, entries) {
+  const d = dataOf(e);
+  const r = d.refs;
+  if (d.stage !== 'prize' || !plainObj(r) || !Number.isSafeInteger(r.day) || !Number.isSafeInteger(r.prize) || r.prize <= 0
+    || r.pay !== 'pvpRank' || r.to !== 'chest' || !Number.isFinite(e.ts) || r.day >= Math.floor(e.ts / DAY_MS)) return 'rule';
+  if (r.withheld !== undefined) {
+    if (r.paid !== 0 || r.roiCut !== undefined || r.roiPct !== undefined || r.roiVault !== undefined) return 'rule';
+    if (!movesExactly(d, {})) return 'amount';
+  } else if (!lootPaid(r, r.prize, { entry: e }) || !movesExactly(d, { chest: r.paid, warBal: r.roiVault || 0 })) return 'amount';
+  const { span, whole } = sinceWipe(entries, e.seq, RESET_KINDS);
+  const rows = span.filter((x) => x.kind === 'pvpRank');
+  if (rows.some((x) => !hiddenRow(x) && !maskedRow(x) && dataOf(x).refs?.day === r.day)) return 'duplicate';
+  return whole && !rows.some((x) => hiddenRow(x) || maskedRow(x)) ? null : 'untold';
+}
+
+export function trialReleaseWhy(e, entries) {
+  const d = dataOf(e);
+  const r = d.refs;
+  if (d.stage !== 'release' || !plainObj(r) || ![r.spent, r.released, r.left].every(Number.isSafeInteger) || r.spent <= 0 || r.released <= 0 || r.left < 0) return 'rule';
+  if (releaseOf({ chest: r.left + r.released }, r.spent, 1) !== r.released) return 'rule';
+  if (!movesExactly(d, { chest: r.released })) return 'amount';
+  const act = entries.find((x) => x.seq === e.seq - 1);
+  if (!act || hiddenRow(act) || maskedRow(act) || typeof d.actionId !== 'string') return 'untold';
+  const ad = dataOf(act);
+  return ad.actionId === d.actionId && ad.stage === 'act' && ad.from === 'wallet' && chargeOf(ad) === r.spent ? null : 'untold';
+}
+
+export function inviteCommissionWhy(d) {
+  const r = d.refs;
+  const int0 = (n) => Number.isSafeInteger(n) && n >= 0;
+  if (d.stage !== 'act' || !plainObj(r)) return 'rule';
+  if (r.weekly !== undefined) {
+    if (!int0(r.weekly) || !Array.isArray(r.items) || !r.items.length || !r.items.every((x) => plainObj(x) && int0(x.amount))
+      || r.items.reduce((t, x) => t + x.amount, 0) !== r.weekly) return 'rule';
+    return movesExactly(d, { chest: r.weekly }) ? 'untold' : 'amount';
+  }
+  if (r.released !== undefined) {
+    const due = r.due ?? 0;
+    if (!int0(r.released) || !int0(due) || due > r.released) return 'rule';
+    return movesExactly(d, { chest: r.released - due }) ? 'untold' : 'amount';
+  }
+  if (r.void !== undefined) {
+    if (!int0(r.taken)) return 'rule';
+    return movesExactly(d, { chest: -r.taken }) ? 'untold' : 'amount';
+  }
+  if (r.forfeit !== undefined || r.held !== undefined) return movesExactly(d, {}) ? 'untold' : 'amount';
+  if (r.spend === undefined) return 'rule';
+  return Object.entries(plainObj(d.delta) ? d.delta : {}).every(([k, v]) => !v || (k === 'chest' && Number.isSafeInteger(v) && v > 0)) ? 'untold' : 'amount';
+}
+
+export const GAPS_A_REFUND_KINDS = new Set(['bossRefund', 'vigilRefund', 'orderRefund', 'auctionRefund', 'squireRefund', 'breedRefund', 'boatRefund', 'horseRefund', 'trainRefund']);
+
+export function refundWhy(e, entries) {
+  const d = dataOf(e);
+  const r = d.refs;
+  if (!plainObj(r)) return 'rule';
+  const before = entries.filter((x) => x.seq < e.seq).sort((a, b) => b.seq - a.seq);
+  const unread = (x) => hiddenRow(x) || maskedRow(x);
+  const twin = (same) => {
+    const rows = before.filter((x) => x.kind === e.kind);
+    if (rows.some((x) => !unread(x) && same(dataOf(x).refs || {}, dataOf(x)))) return 'duplicate';
+    return rows.some(unread) ? 'untold' : null;
+  };
+  switch (e.kind) {
+    case 'bossRefund': {
+      if (d.stage !== 'refund' || typeof d.actionId !== 'string' || !d.actionId || r.entry !== d.actionId) return 'rule';
+      const t = twin((_, xd) => xd.actionId === d.actionId);
+      if (t === 'duplicate') return t;
+      const o = before.find((x) => x.kind === 'bossEntry' && !unread(x) && dataOf(x).actionId === d.actionId && dataOf(x).stage === 'act');
+      if (!o) return 'untold';
+      const od = dataOf(o);
+      if (!Number.isSafeInteger(od.refs?.entry) || od.refs.entry < 0) return 'untold';
+      const key = od.chain || od.delta?.chest ? 'chest' : od.delta?.warBal ? 'warBal' : 'bot';
+      return movesExactly(d, od.refs.entry ? { [key]: od.refs.entry } : {}) ? t || 'untold' : 'amount';
+    }
+    case 'vigilRefund': {
+      if (d.stage !== 'refund' || r.fight === undefined || r.fight === null) return 'rule';
+      for (const x of before) {
+        if (x.kind !== 'vigilEntry' && x.kind !== 'vigilRefund') continue;
+        if (unread(x)) return 'untold';
+        const xd = dataOf(x);
+        if (xd.refs?.fight !== r.fight) continue;
+        if (x.kind === 'vigilRefund') return 'duplicate';
+        if (xd.stage !== 'act') continue;
+        if (xd.refs.hero !== r.hero) return 'rule';
+        const paid = xd.refs.paid;
+        if (!Number.isSafeInteger(paid) || paid < 0) return 'untold';
+        const key = xd.chain ? 'chest' : PAY_POCKET[xd.from];
+        if (paid && !key) return 'untold';
+        return movesExactly(d, paid ? { [key]: paid } : {}) ? 'untold' : 'amount';
+      }
+      return 'untold';
+    }
+    case 'orderRefund': {
+      if (d.stage !== 'refund' || typeof r.order !== 'string' || !r.order) return 'rule';
+      if (r.lamports !== undefined) {
+        if (!movesExactly(d, {})) return 'amount';
+      } else {
+        if (!Number.isSafeInteger(r.amount) || r.amount <= 0) return 'rule';
+        if (!movesExactly(d, { chest: r.amount })) return 'amount';
+      }
+      return twin((xr) => xr.order === r.order) || 'untold';
+    }
+    case 'auctionRefund': {
+      if (d.stage !== 'refund' || typeof r.run !== 'string' || !r.run) return 'rule';
+      let bid = null;
+      for (const x of before) {
+        if (x.kind !== 'auctionBid' && x.kind !== 'auctionRefund') continue;
+        if (unread(x)) return 'untold';
+        const xd = dataOf(x);
+        if (xd.refs?.run !== r.run || xd.refs?.sol !== undefined) continue;
+        if (x.kind === 'auctionRefund') return 'duplicate';
+        if (xd.stage === 'act') { bid = xd; break; }
+      }
+      const burn = r.burn ?? 0;
+      if (!Number.isSafeInteger(burn) || burn < 0 || (burn && r.expired !== true)) return 'rule';
+      const delta = plainObj(d.delta) ? d.delta : {};
+      if (Object.entries(delta).some(([k, v]) => v && (!(k === 'bot' || k === 'chest') || !Number.isSafeInteger(v) || v < 0))) return 'amount';
+      if (!bid) return 'untold';
+      const hold = bid.refs?.held;
+      if (!Number.isSafeInteger(hold) || hold < 0) return 'untold';
+      if (burn > hold) return 'rule';
+      return Object.values(delta).reduce((t, v) => t + (v || 0), 0) === hold - burn ? 'untold' : 'amount';
+    }
+    case 'squireRefund': {
+      if (d.stage !== 'refund' || typeof r.actionId !== 'string' || !r.actionId) return 'rule';
+      const t = twin((xr) => xr.actionId === r.actionId);
+      if (t === 'duplicate') return t;
+      const o = namedOrigin(entries, r.seq, r.of, 'squire', r.actionId);
+      if (typeof o === 'string') return o;
+      const od = dataOf(o);
+      const key = od.chain ? undefined : REFUND_POCKETS.find((k) => Number(od.delta?.[k]) < 0);
+      if (!key) return 'rule';
+      const paid = -od.delta[key];
+      if (r.paid !== paid || !Number.isSafeInteger(r.base) || r.base <= 0 || r.excess !== paid - r.base || !(r.excess > 0)) return 'rule';
+      return movesExactly(d, { [key]: r.excess }) ? t || 'untold' : 'amount';
+    }
+    case 'breedRefund': {
+      if (d.stage !== 'refund' || !Array.isArray(r.breeds) || !r.breeds.length) return 'rule';
+      const ids = r.breeds.map((b) => b?.actionId);
+      if (new Set(ids).size !== ids.length) return 'duplicate';
+      const t = twin((xr) => Array.isArray(xr.breeds) && xr.breeds.some((b) => ids.includes(b?.actionId)));
+      if (t === 'duplicate') return t;
+      const want = {};
+      let sum = 0;
+      let untold = !!t;
+      for (const b of r.breeds) {
+        if (!plainObj(b) || typeof b.actionId !== 'string' || !b.actionId) return 'rule';
+        const o = namedOrigin(entries, b.seq, b.of, 'horseBreed', b.actionId);
+        if (o === 'rule') return o;
+        if (o === 'untold') { untold = true; continue; }
+        const od = dataOf(o);
+        if (od.stage !== 'act' || od.refs?.rarity !== b.rarity) return 'rule';
+        let paid;
+        if (od.chain) {
+          if (b.onchain !== true || !Number.isSafeInteger(od.chain.amount) || od.chain.amount <= 0 || Object.keys(debitsOf(od)).length) return 'rule';
+          paid = { chest: od.chain.amount };
+        } else {
+          if (b.onchain !== undefined) return 'rule';
+          paid = debitsOf(od);
+        }
+        const total = sumOf(paid);
+        if (b.paid !== total || !Number.isSafeInteger(b.fee) || b.fee <= 0 || b.refund !== total - b.fee || !(b.refund > 0)) return 'rule';
+        for (const [k, n] of Object.entries(breedBackTo(paid, b.refund))) want[k] = (want[k] || 0) + n;
+        sum += b.refund;
+      }
+      if (untold) return 'untold';
+      if (r.refund !== sum) return 'rule';
+      return movesExactly(d, want) ? 'untold' : 'amount';
+    }
+    case 'boatRefund':
+    case 'horseRefund': {
+      if (d.stage !== 'refund') return 'rule';
+      const boat = e.kind === 'boatRefund';
+      const items = boat ? [r] : r.horses;
+      if (!Array.isArray(items) || !items.length) return 'rule';
+      const ids = items.map((b) => b?.actionId);
+      if (new Set(ids).size !== ids.length) return 'duplicate';
+      const t = twin((xr) => (boat ? ids.includes(xr.actionId) : Array.isArray(xr.horses) && xr.horses.some((h) => ids.includes(h?.actionId))));
+      if (t === 'duplicate') return t;
+      const want = {};
+      let untold = !!t;
+      for (const b of items) {
+        if (!plainObj(b) || typeof b.actionId !== 'string' || !b.actionId) return 'rule';
+        const o = namedOrigin(entries, b.seq, b.of, boat ? 'boat' : 'horseBuy', b.actionId);
+        if (o === 'rule') return o;
+        if (o === 'untold') { untold = true; continue; }
+        const od = dataOf(o);
+        if (od.chain || (boat ? od.refs?.tier !== b.tier : od.refs?.horse !== b.horse)) return 'rule';
+        const paid = debitsOf(od);
+        if (b.paid !== sumOf(paid)) return 'rule';
+        for (const [k, n] of Object.entries(paid)) want[k] = (want[k] || 0) + n;
+      }
+      if (untold) return 'untold';
+      if (!boat && r.paid !== sumOf(want)) return 'rule';
+      return movesExactly(d, want) ? 'untold' : 'amount';
+    }
+    case 'trainRefund':
+      if (d.stage !== 'admin') return 'rule';
+      return movesExactly(d, {}) ? 'untold' : 'amount';
+    default:
+      return 'untold';
+  }
 }
 
 const refundOf = (id, entries) => (entries || []).find((y) => y.kind === 'withdrawRefund' && y.redacted !== true && dataOf(y).refs?.withdrawal === id) || null;
@@ -4407,6 +4756,8 @@ export async function verifyEntry(e, entries, opts = {}) {
   steps.chain = c.ok && bound ? 'ok' : 'bad';
   if (steps.chain === 'bad') return c.why === 'mask' ? { ...bad('chain/mask'), at: c.at } : bad('chain');
   if (opts.mainnet === true && e.kind === 'account_reset') return bad('rule');
+  if (opts.mainnet === true && DEVNET_ONLY_KINDS.has(e.kind) && gapsA(e)) return bad('rule');
+  if (e.kind === 'castleBuyback' && Number.isFinite(e.ts) && e.ts >= CASTLE_SALE_OFF_FROM) return bad('rule');
 
   const d = dataOf(e);
   if (e.redacted !== true && d.v === 2 && d.kind !== e.kind) return bad('chain');
@@ -4471,6 +4822,11 @@ export async function verifyEntry(e, entries, opts = {}) {
       const p = e.kind === 'gearUpgrade' ? gearUpPiecesOk(e, entries) : true;
       if (p === false) return bad('rule');
       if (p === null) { actProven = false; sigWhy ||= 'gear upgrade pieces not provable'; }
+    }
+    if (e.kind === 'gearRepair') {
+      const p = gearRepairPiecesOk(e, entries);
+      if (p === false) return bad('rule');
+      if (p === null) { actProven = false; sigWhy ||= 'repaired pieces not provable'; }
     }
     if (e.kind === 'workyard') {
       const w = workyardHistoryOk(e, entries);
@@ -4548,6 +4904,7 @@ export async function verifyEntry(e, entries, opts = {}) {
   if (!masked && d.v === 2 && d.stage === 'act' && !Object.hasOwn(PRICES, e.kind) && !GRANT_CHECKED.has(e.kind) && !ACT_CREDIT_KINDS.has(e.kind) && !Object.hasOwn(STATIC_RULES, e.kind)
     && e.kind !== 'arkOpen' && !(e.kind === 'auctionMint' && d.refs?.item !== undefined)
     && e.kind !== 'heroUnstake'
+    && !(e.kind === 'inviteCommission' && !d.draw)
     && Object.values(plainObj(d.delta) ? d.delta : {}).some((v) => v && !(v < 0))) return bad('amount', d.draw?.round);
   if (!masked && d.stage === 'act' && (e.kind === 'duel' || e.kind === 'joust' || (e.kind === 'horseRace' && d.refs?.match !== undefined))) {
     const g = versionGate(joustCharge(e, entries), d.draw?.round) || stampGate([joustCharge(e, entries)], d.draw?.round);
@@ -4635,6 +4992,29 @@ export async function verifyEntry(e, entries, opts = {}) {
     }
     if (masked) return hidden();
     if (e.kind === 'withdrawRefund' && d.v === 2 && withdrawRefundOk(e, entries) === false) return bad('rule');
+    if (d.v === 2) {
+      let gw;
+      if (e.kind === 'pvpRank') {
+        if (d.refs?.withheld !== undefined && !withheldOk(d.refs, { entry: e })) return bad('rule');
+        gw = pvpRankWhy(e, entries);
+        if (d.refs?.withheld !== undefined) sigWhy ||= WITHHELD_WHY;
+        else if (gw === null || gw === 'untold') sigWhy ||= 'pvp rank close not public';
+      } else if (e.kind === 'mail' && d.stage === 'act') {
+        gw = mailOpenWhy(e, entries);
+        if (gw === null && !sigOnly) { steps.rule = 'ok'; actProven = true; }
+      } else if (e.kind === 'trialRelease') {
+        gw = trialReleaseWhy(e, entries);
+        if (gw === null) { steps.rule = 'ok'; actProven = true; } else if (gw === 'untold') sigWhy ||= 'release spend not provable';
+      } else if (e.kind === 'inviteCommission' && d.stage === 'act') {
+        gw = inviteCommissionWhy(d);
+        if (!gapsA(e) && Object.entries(plainObj(d.delta) ? d.delta : {}).some(([k, v]) => v && !(v < 0) && !(k === 'chest' && Number.isSafeInteger(v)))) return bad('amount');
+        if (gw === 'untold') sigWhy ||= 'commission not provable';
+      } else if (GAPS_A_REFUND_KINDS.has(e.kind) && !(e.kind === 'auctionRefund' && d.refs?.sol !== undefined)) {
+        gw = refundWhy(e, entries);
+        if (gw === 'untold') sigWhy ||= 'refund reason not provable';
+      }
+      if (gw && gw !== 'untold' && gapsA(e)) return bad(gw);
+    }
     if (e.kind === 'horseRace' && d.v === 2 && horseRefundRow(e)) {
       const h = horseRefundOk(e, entries);
       if (h === false) return bad('rule');
@@ -4642,6 +5022,9 @@ export async function verifyEntry(e, entries, opts = {}) {
       if (h === true) { steps.rule = 'ok'; actProven = true; }
     }
     if (e.kind === 'descent' && d.v === 2 && d.stage === 'act' && d.refs?.start !== true && !descentFinishOk(d.refs)) return bad('rule');
+    const rcy = d.refs && typeof d.refs === 'object' ? d.refs.roiRecycled : undefined;
+    if (e.kind !== 'marketBuy' && rcy !== undefined && (!Number.isSafeInteger(rcy) || rcy <= 0
+      || (Number.isSafeInteger(d.chain?.amount) && rcy > d.chain.amount))) return bad('rule');
     const hasStatic = Object.hasOwn(STATIC_RULES, e.kind) && d.v === 2;
     if (hasStatic && (!d.refs || typeof d.refs !== 'object')) return bad('rule');
     const st = hasStatic ? STATIC_RULES[e.kind].check(d.refs, d, e, entries) : null;

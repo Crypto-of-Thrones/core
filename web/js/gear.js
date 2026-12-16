@@ -1,4 +1,4 @@
-import { GEAR, GEAR_SLOTS, GEAR_POWER, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
+import { GEAR, GEAR_SLOTS, GEAR_POWER, GEAR_REPAIR, GEAR_WEAR_FROM, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
 import { trainedMark } from './training.js';
 import { FORGE_MAX, forgeBonus, forgeLevelOf, rushPrice } from './expedition.js';
 import { t } from './i18nsafe.js';
@@ -48,6 +48,58 @@ export const gearDef = (piece) => {
   return { ...d, atk: d.atk * m, def: d.def * m, hp: d.hp * m };
 };
 
+
+export const GEAR_LIFE_MS = GEAR_REPAIR.days * 86400e3;
+
+export function wearLeft(p, worn = false, now = Date.now()) {
+  if (!SLOTS.includes(p?.slot)) return GEAR_LIFE_MS;
+  const clamp = (ms) => Math.max(0, Math.min(GEAR_LIFE_MS, ms));
+  const kept = Number.isFinite(p.left) ? clamp(p.left) : GEAR_LIFE_MS;
+  if (!worn && !Number.isFinite(p.brk)) return kept;
+  return clamp((Number.isFinite(p.brk) ? p.brk : GEAR_WEAR_FROM + kept) - Math.max(now, GEAR_WEAR_FROM));
+}
+
+export function wearPct(p, worn = false, now = Date.now()) {
+  const left = wearLeft(p, worn, now);
+  return left === 0 || left === GEAR_LIFE_MS ? (left ? 100 : 0) : Math.max(1, Math.min(99, Math.floor((left / GEAR_LIFE_MS) * 100)));
+}
+
+function startWear(p, now) {
+  if (!SLOTS.includes(p?.slot)) return;
+  p.brk = Math.max(now, GEAR_WEAR_FROM) + wearLeft(p, false, now);
+  delete p.left;
+}
+
+export function stopWear(p, now = Date.now()) {
+  if (!SLOTS.includes(p?.slot)) return;
+  const left = wearLeft(p, true, now);
+  delete p.brk;
+  if (left < GEAR_LIFE_MS) p.left = left; else delete p.left;
+}
+
+export function fillWear(p, worn, now = Date.now()) {
+  delete p.left;
+  delete p.brk;
+  if (worn) startWear(p, now);
+}
+
+export function gearRepairs(g, now = Date.now()) {
+  const who = wornByTest(g);
+  return (g?.items || []).map((p) => { const worn = who(p.id); return { p, left: wearLeft(p, worn !== null, now), worn }; })
+    .filter((x) => x.left * 100 <= GEAR_LIFE_MS * GEAR_REPAIR.atPct)
+    .sort((a, b) => a.left - b.left);
+}
+
+export function gearRepairBlock(g, ids, now = Date.now()) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > GEAR_REPAIR.maxPick || new Set(ids).size !== ids.length) return 'gearRepairPick';
+  const own = new Map((g?.items || []).map((p) => [p.id, p]));
+  if (!ids.every((id) => SLOTS.includes(own.get(id)?.slot) && GEAR_REPAIR.cost[own.get(id).rarity])) return 'gearRepairPick';
+  const open = new Set(gearRepairs(g, now).map((x) => x.p.id));
+  return ids.every((id) => open.has(id)) ? '' : 'gearRepairFull';
+}
+
+export const gearRepairPrice = (pieces) => pieces.reduce((s, p) => s + (GEAR_REPAIR.cost[p.rarity] || 0), 0);
+
 export const gearArt = (slot, rarity) => `gear/${slot}_${rarity}.png`;
 
 export const slotArt = (slot) => `gear/slot_${slot}.png`;
@@ -73,6 +125,7 @@ export function normalizeGear(g) {
       out.items.push({ id: p.id, slot: p.slot, rarity: p.rarity, ...(Number.isFinite(p.resaleAt) ? { resaleAt: p.resaleAt } : {}) });
       const lvl = forgeLevelOf(p.forge);
       if (lvl) out.items.at(-1).forge = lvl;
+      if (SLOTS.includes(p.slot)) for (const k of ['brk', 'left']) if (Number.isFinite(p[k]) && p[k] >= 0) out.items.at(-1)[k] = p[k];
     }
   }
   for (const s of ALL_SLOTS) {
@@ -197,7 +250,7 @@ export function rollTreasure(luck = 0, rng = Math.random) {
   return { slot, rarity };
 }
 
-export function gearBonus(g) {
+export function gearBonus(g, now = Date.now()) {
   const out = { atk: 0, def: 0, hp: 0 };
   if (!g) return out;
   for (const s of ALL_SLOTS) {
@@ -205,7 +258,7 @@ export function gearBonus(g) {
     if (id == null) continue;
     const p = g.items.find((x) => x.id === id);
     const d = gearDef(p);
-    if (d) { out.atk += d.atk; out.def += d.def; out.hp += d.hp; }
+    if (d && wearLeft(p, true, now) > 0) { out.atk += d.atk; out.def += d.def; out.hp += d.hp; }
   }
   return out;
 }
@@ -236,6 +289,10 @@ export function equipPiece(g, pieceId, mercId = null, now = Date.now()) {
     const cur = g.items.find((x) => x.id === g.equipped?.[p.slot] && x.id !== p.id);
     if (cur && gearPower(gearDef(cur)) > gearPower(gearDef(p))) coolSlot(g, p.slot, now);
   }
+  const prev = (mercId == null ? g.equipped : g.mercs?.[mercId])?.[p.slot];
+  if (prev && prev !== p.id) stopWear(g.items.find((x) => x.id === prev), now);
+  if (wornBy(g, p.id) !== null) stopWear(p, now);
+  startWear(p, now);
   takeOff(g, pieceId);
   if (mercId == null) g.equipped[p.slot] = p.id;
   else { g.mercs ||= {}; (g.mercs[mercId] ||= {})[p.slot] = p.id; }
@@ -260,6 +317,7 @@ export function unequipSlot(g, slot, mercId = null, now = Date.now()) {
   if (!ALL_SLOTS.includes(slot)) return false;
   if (mercId == null) {
     if (!g?.equipped?.[slot]) return false;
+    stopWear(g.items?.find((x) => x.id === g.equipped[slot]), now);
     g.equipped[slot] = null;
     coolSlot(g, slot, now);
     return true;
@@ -267,6 +325,7 @@ export function unequipSlot(g, slot, mercId = null, now = Date.now()) {
   if (badMerc(mercId)) return false;
   const m = g?.mercs?.[mercId];
   if (!m?.[slot]) return false;
+  stopWear(g.items?.find((x) => x.id === m[slot]), now);
   delete m[slot];
   if (!Object.keys(m).length) delete g.mercs[mercId];
   return true;
@@ -296,12 +355,14 @@ function takeOff(g, pieceId) {
   }
 }
 
-export function dropMercGear(g, mercId) {
-  if (g?.mercs) delete g.mercs[mercId];
+export function dropMercGear(g, mercId, now = Date.now()) {
+  if (!g?.mercs) return;
+  if (Object.hasOwn(g.mercs, mercId)) for (const id of Object.values(g.mercs[mercId] || {})) stopWear(g.items?.find((x) => x.id === id), now);
+  delete g.mercs[mercId];
 }
 
-export function pvpBonus(g, mercId) {
-  const b = gearBonus(wearerGear(g, mercId));
+export function pvpBonus(g, mercId, now = Date.now()) {
+  const b = gearBonus(wearerGear(g, mercId), now);
   return b.atk || b.def || b.hp ? b : null;
 }
 
@@ -319,22 +380,22 @@ export function bestGearPlan(g, mercId = null, now = Date.now()) {
     const cur = items.find((x) => x.id === worn[slot]) || null;
     let best = null;
     for (const p of items) {
-      if (p.slot !== slot || !gearDef(p) || wearerOf(p.id) !== null) continue;
+      if (p.slot !== slot || !gearDef(p) || wearerOf(p.id) !== null || !wearLeft(p, false, now)) continue;
       const d = best ? score(p) - score(best) : 1;
       if (d > 0 || (d === 0 && ORDER.indexOf(p.rarity) > ORDER.indexOf(best.rarity))) best = p;
     }
-    const gain = best ? score(best) - (cur ? score(cur) : 0) : 0;
+    const gain = best ? score(best) - (cur && wearLeft(cur, true, now) ? score(cur) : 0) : 0;
     if (gain > 0) out.push({ slot, piece: best.id, prev: cur?.id ?? null, gain });
   }
   return out;
 }
 
-export const mercPower = (hero, g, horses = null) => heroPower(hero) + gearPower(pvpBonus(g, hero.id)) + horsePower(horseBonus(horses, hero.id));
+export const mercPower = (hero, g, horses = null, now = Date.now()) => heroPower(hero) + gearPower(pvpBonus(g, hero.id, now)) + horsePower(horseBonus(horses, hero.id));
 
-export const partyPowerOf = (party, g, horses = null) => party.reduce((s, h) => s + mercPower(h, g, horses), 0);
+export const partyPowerOf = (party, g, horses = null, now = Date.now()) => party.reduce((s, h) => s + mercPower(h, g, horses, now), 0);
 
-export const partyGearRefs = (party, g, horses = null) => {
-  const rows = party.map((h) => pvpBonus(g, h.id));
+export const partyGearRefs = (party, g, horses = null, now = Date.now()) => {
+  const rows = party.map((h) => pvpBonus(g, h.id, now));
   const rides = party.map((h) => mountOf(horses, h.id)?.rarity || null);
   return {
     ...(rows.some(Boolean) ? { gear: rows.map((b) => (b ? [b.atk, b.def, b.hp] : [0, 0, 0])) } : {}),
@@ -357,8 +418,8 @@ export function pvpFighter(f, b, hpScale = 1) {
 
 export const pvpArmor = (def) => (def > 0 ? BATTLE.armor / (BATTLE.armor + def) : 1);
 
-export function gearedFighter(f, g) {
-  const b = gearBonus(g);
+export function gearedFighter(f, g, now = Date.now()) {
+  const b = gearBonus(g, now);
   return { atk: f.atk + b.atk, def: f.def + b.def, hp: f.hp + b.hp };
 }
 
