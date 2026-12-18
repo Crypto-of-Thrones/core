@@ -1,3 +1,4 @@
+import { DEATH_FROM, DEATH_FARM, deathOf, bookFarm } from './mercdeath.js';
 import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, mythicFarmAt, GEAR_SET_FARM, GEAR_SET_FROM } from './data.js';
 import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
@@ -50,7 +51,7 @@ export const LIVE_AHEAD = Object.freeze([
 
 export const liveAheadOk = (actionId, from, f) => !!f && LIVE_AHEAD.some((x) => x.actionId === actionId && x.from === from && x.chest === f.chest && x.war === f.war);
 
-export const HERO_FIELDS = ['id', 'key', 'level', 'energy', 'shield', 'status', 'castle', 'hold', 'pin', 'battery', 'since', 'trial', 'ate', 'mint', 'fedUntil', 'horseFarm', 'gearFarm', 'gearUntil'];
+export const HERO_FIELDS = ['id', 'key', 'level', 'energy', 'shield', 'status', 'castle', 'hold', 'pin', 'battery', 'since', 'trial', 'ate', 'mint', 'fedUntil', 'horseFarm', 'gearFarm', 'gearUntil', 'born', 'farmed'];
 
 export const FIGHT_Q = FIGHT_DAILY.step;
 
@@ -111,6 +112,7 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, ca
     lots: (lots || []).filter((l) => l && l.pool === 'farm').map((l) => ({ pool: 'farm', amount: l.amount, at: l.at })),
     heroes: heroes.map((h) => {
       const s = withFarmPct(withFarmPct(mintConvert(heroSnap(h), from), 'horseFarm', horseFarm), 'gearFarm', gearFarm);
+      if (!(to > DEATH_FROM)) { delete s.born; delete s.farmed; }
       return s.gearFarm !== undefined ? withFarmPct(s, 'gearUntil', gearUntil) : (delete s.gearUntil, s);
     }),
   };
@@ -274,6 +276,7 @@ export function runLeg(input, heroes = null, tap = null) {
           sent += off.filter((h) => h.status === 'work').length;
         } : null,
         broken: brokenOf, hit: hitShieldOf, onPay,
+        ...(input.to > DEATH_FROM ? { dead: (h) => deathOf(h, at) !== null, book: (h, x) => bookFarm(h, x, at) } : {}),
       };
     });
     const out = live ? { ...run, q } : run;
@@ -400,6 +403,8 @@ export function legHeroesBad(heroes, from) {
     if (h.gearFarm !== undefined && !(from >= GEAR_SET_FROM && Object.values(GEAR_SET_FARM).includes(h.gearFarm))) return true;
     if (h.gearFarm !== undefined && !(Number.isFinite(h.gearUntil) && h.gearUntil > from && h.gearUntil <= from + SET_LIFE_MS)) return true;
     if (h.gearUntil !== undefined && h.gearFarm === undefined) return true;
+    if (h.farmed !== undefined && !(Number.isFinite(h.farmed) && h.farmed >= 0 && h.farmed <= DEATH_FARM)) return true;
+    if (h.born !== undefined && !(Number.isFinite(h.born) && h.since >= h.born)) return true;
     if (h.fedUntil !== undefined && !(Number.isFinite(h.fedUntil) && Number.isFinite(from) && h.fedUntil <= from + FED_AHEAD_MS())) return true;
   }
   return false;

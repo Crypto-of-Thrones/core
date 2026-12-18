@@ -26,7 +26,9 @@ export function noteActiveDay(g, now) {
 
 export function activeDaysOf(g, now) {
   const d = dayIndex(now);
-  return g.days.filter((x) => x > d - G.windowDays && x <= d).length;
+  const last = g.paid.reduce((m, p) => Math.max(m, num(p[3])), 0);
+  const after = last > 0 ? dayIndex(last) : -Infinity;
+  return g.days.filter((x) => x > d - G.windowDays && x <= d && x > after).length;
 }
 
 export function eligibility(links, now) {

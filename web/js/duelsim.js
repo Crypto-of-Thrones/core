@@ -1,6 +1,7 @@
 
 import { DESCENT, HERO, DIRS, ACT } from './descentsim.js';
 import { BATTLE } from './data.js';
+import { TRAIN_SHOW_MS } from './trainingrules.js';
 
 export const TICK_HZ = 20;
 export const TICK_MS = 1000 / TICK_HZ;
@@ -42,6 +43,21 @@ export const ROLL = Object.freeze({ ticks: ROLL_TICKS, grace: ROLL_GRACE, cd: DO
 export const strike = (atk, def) => Math.max(1, Math.round((atk * BATTLE.power * BATTLE.armor) / (BATTLE.armor + def)));
 
 export const isFighter = (f) => !!f && [f.atk, f.def, f.hp].every((v) => Number.isSafeInteger(v) && v >= 0) && f.hp >= 1;
+
+export const DUEL_ATTR_CAP_FROM = Date.UTC(2026, 11, 19);
+export const DUEL_TRAIN_EPOCH = Date.UTC(2026, 10, 11);
+export const DUEL_ATTR_BASE = Object.freeze({ atk: 309, def: 518, hp: 396 });
+
+export function duelAttrCap(ts) {
+  const room = Math.max(0, Math.floor((ts - DUEL_TRAIN_EPOCH) / TRAIN_SHOW_MS));
+  return { atk: DUEL_ATTR_BASE.atk + room, def: DUEL_ATTR_BASE.def + room, hp: DUEL_ATTR_BASE.hp + room };
+}
+
+export function fighterInCap(f, ts) {
+  if (!(Number.isFinite(ts) && ts >= DUEL_ATTR_CAP_FROM)) return true;
+  const cap = duelAttrCap(ts);
+  return ['atk', 'def', 'hp'].every((k) => f[k] <= cap[k]);
+}
 
 function newHero(f, at, fx) {
   return {

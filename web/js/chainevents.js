@@ -211,6 +211,7 @@ export async function eventsFromLogs(logs, programId, idl = 'v1') {
 
 
 const OPEN_PAGES = 5;
+const OPEN_TXS = 200;
 const RPC_TRIES = 4;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -290,16 +291,17 @@ export function solTxReader(o) {
     const address = await solAuctionAddress(o.programId, id);
     const sigs = [];
     let before;
-    for (let page = 0; ; page++) {
-      if (page === OPEN_PAGES) return null;
+    for (let page = 0; page < OPEN_PAGES; page++) {
       const list = await rpcCall(o, 'getSignaturesForAddress', [address, { commitment: 'finalized', limit: 1000, ...(before ? { before } : {}) }]);
       if (!Array.isArray(list)) throw new Error('rpc signature list is not an array');
       sigs.push(...list);
       if (list.length < 1000) break;
       before = list[list.length - 1].signature;
     }
+    let reads = 0;
     for (const s of sigs.reverse()) {
       if (s?.err || typeof s?.signature !== 'string') continue;
+      if (reads++ === OPEN_TXS) break;
       const ev = opened(await txEvents(s.signature), id);
       if (ev) return ev.data.run_ref;
     }

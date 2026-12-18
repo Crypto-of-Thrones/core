@@ -5,6 +5,7 @@ import { cotPrice, roundCot, indexed, livePrices, livePayouts, liveIndexed, live
 import { BALANCE } from './balance.js';
 
 export const TOKEN = gamePage ? t('net.token', null, 'tokens') : TICKER_DEFAULT;
+export const UNIT = TOKEN.replace(/^\$/, '').toUpperCase();
 export const GAME = 'Crypto of Thrones';
 
 export const LORD_XP_BASE = 100;
@@ -23,6 +24,16 @@ export const WITHDRAW = {
   startSol: 1,
 };
 
+export const WITHDRAW_CAL = Object.freeze({
+  on: true,
+  startDay: '2026-12-17',
+  startPct: 90,
+  stepPct: 10,
+  floorPct: 10,
+});
+
+export const ARK_REBASE_TOK_PER_SOL = 17_430;
+
 export const FARM_ROI = {
   lockOn: false,
   windowH: 24,
@@ -37,6 +48,22 @@ export const FARM_ROI = {
   solWeightPct: 100,
   vaultPct: 50,
 };
+
+export function cvAfterCutOf(cv, cx, cut, fallback = {}) {
+  const c = cx || {};
+  const px = Number(c.px) || 0;
+  if (!(px > 0)) return cv;
+  const exact = Number.isFinite(c.it) && Number.isFinite(c.iv) && Number.isFinite(c.d);
+  const it = exact ? c.it : Number(fallback.it) || 0;
+  const iv = exact ? c.iv : Number(fallback.iv) || 0;
+  const d = exact ? c.d : (Number(c.cotRoom) || 0) - (Number(c.usdRoom) || 0);
+  const usd6 = (x) => Math.round(x * 1e6) / 1e6;
+  const share = it > 0 ? iv - usd6((iv * Math.max(0, it - cut)) / it) : 0;
+  const dCut = d - (FARM_ROI.fromX * cut) / 1000 + (FARM_ROI.fromX * share) / px;
+  const ownBefore = Math.max(0, Math.round(d * 1000));
+  const ownAfter = Math.max(0, Math.round(dCut * 1000));
+  return Math.max(0, (Number(cv) || 0) + ownAfter - ownBefore);
+}
 
 export const TRIAL = Object.freeze({
   count: 15,
@@ -440,16 +467,21 @@ export const BOXES = {
 };
 
 export const CASTLES = [
-  { tier: 1, numeral: 'I',   name: 'Thornpost Watch',   slots: 4,  rest: 2,  bonus: 0,   price: 1050000, supply: 50, flavor: t('data.castles.t1.flavor', null, 'A timber palisade with a lookout and a cookfire. Smoky, cramped and warm enough.') },
-  { tier: 2, numeral: 'II',  name: 'Greystone Keep',    slots: 6,  rest: 5,  bonus: 25,  price: 2050000, supply: 30, flavor: t('data.castles.t2.flavor', null, 'A square stone keep on a low hill. Thick walls, straw beds and a hot hearth.') },
-  { tier: 3, numeral: 'III', name: 'Hollowbrook Manor', slots: 8,  rest: 8,  bonus: 50,  price: 2800000, supply: 20, flavor: t('data.castles.t3.flavor', null, 'A walled manor by a mill stream, with a bathhouse and a kitchen that never sleeps.') },
-  { tier: 4, numeral: 'IV',  name: 'Cragspire Hold',    slots: 10, rest: 11, bonus: 80,  price: 3550000, supply: 15, flavor: t('data.castles.t4.flavor', null, 'A fortress carved into the mountainside, where thermal springs ease every wound.') },
-  { tier: 5, numeral: 'V',   name: 'Rimeveil Citadel',  slots: 12, rest: 14, bonus: 115, price: 4350000, supply: 10, flavor: t('data.castles.t5.flavor', null, 'Towers of blue ice and starstone. Its frost-wardens mend tired bodies with cold light.') },
-  { tier: 6, numeral: 'VI',  name: 'Crownhaven',        slots: 14, rest: 17, bonus: 150, price: 4950000, supply: 5, flavor: t('data.castles.t6.flavor', null, 'The royal citadel of the realm. Mercenaries who sleep under its golden spires wake renewed.') },
+  { tier: 1, numeral: 'I',   name: 'Thornpost Watch',   slots: 4,  rest: 2,  bonus: 0,   priceBefore: 1050000, priceAfter: 105000, supply: 50, flavor: t('data.castles.t1.flavor', null, 'A timber palisade with a lookout and a cookfire. Smoky, cramped and warm enough.') },
+  { tier: 2, numeral: 'II',  name: 'Greystone Keep',    slots: 6,  rest: 5,  bonus: 25,  priceBefore: 2050000, priceAfter: 205000, supply: 30, flavor: t('data.castles.t2.flavor', null, 'A square stone keep on a low hill. Thick walls, straw beds and a hot hearth.') },
+  { tier: 3, numeral: 'III', name: 'Hollowbrook Manor', slots: 8,  rest: 8,  bonus: 50,  priceBefore: 2800000, priceAfter: 280000, supply: 20, flavor: t('data.castles.t3.flavor', null, 'A walled manor by a mill stream, with a bathhouse and a kitchen that never sleeps.') },
+  { tier: 4, numeral: 'IV',  name: 'Cragspire Hold',    slots: 10, rest: 11, bonus: 80,  priceBefore: 3550000, priceAfter: 355000, supply: 15, flavor: t('data.castles.t4.flavor', null, 'A fortress carved into the mountainside, where thermal springs ease every wound.') },
+  { tier: 5, numeral: 'V',   name: 'Rimeveil Citadel',  slots: 12, rest: 14, bonus: 115, priceBefore: 4350000, priceAfter: 435000, supply: 10, flavor: t('data.castles.t5.flavor', null, 'Towers of blue ice and starstone. Its frost-wardens mend tired bodies with cold light.') },
+  { tier: 6, numeral: 'VI',  name: 'Crownhaven',        slots: 14, rest: 17, bonus: 150, priceBefore: 4950000, priceAfter: 495000, supply: 5, flavor: t('data.castles.t6.flavor', null, 'The royal citadel of the realm. Mercenaries who sleep under its golden spires wake renewed.') },
 ];
+export const CASTLE_PRICE_DROP_AT = Date.UTC(2027, 0, 1, 3, 0);
+export const castlePriceAt = (c, at) => (at < CASTLE_PRICE_DROP_AT ? c.priceBefore : c.priceAfter);
+for (const c of CASTLES) Object.defineProperty(c, 'price', { enumerable: false, configurable: true, get: () => castlePriceAt(c, Date.now()) });
 export const OUTSIDE_REST = 0.5;
 export const castleFarmMult = (c) => 1 + (c ? c.bonus : 0) / 100;
 export const CASTLE_MERGE = Object.freeze({ from: Object.freeze([0, 1]), to: 2 });
+export const CASTLE_PROMO = Object.freeze({ pct: 50, hours: 168, from: 'wallet' });
+export const BOAT_PROMO = Object.freeze({ pct: 50, hours: 168, from: 'wallet' });
 export const castleMergeReady = (owned) => CASTLE_MERGE.from.every((i) => owned?.[i] > 0);
 export function mergeCastleCopies(owned) {
   for (const i of CASTLE_MERGE.from) owned[i]--;
@@ -1035,7 +1067,7 @@ export const STAKE_USD = Object.freeze({
 liveIndexed(WITHDRAW, ['hold']);
 for (const r of PASS.rewards) for (const it of [...(r.paid || []), ...(r.free || [])]) if (it.kind === 'chest') liveIndexed(it, ['n']);
 livePrices(LEVEL_RARITY_PRICE);
-for (const c of CASTLES) livePrices(c, ['price']);
+for (const c of CASTLES) livePrices(c, ['priceBefore', 'priceAfter']);
 for (const p of POTIONS.packs) livePrices(p, ['price']);
 for (const p of WHEEL_PACKS) livePrices(p, ['price']);
 livePrices(SQUIRE, ['base', 'step']);

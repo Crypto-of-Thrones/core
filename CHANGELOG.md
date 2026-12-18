@@ -6,6 +6,14 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.19] - 2026-12-18
+
+### Changed
+
+- **Verifier**: changed `web/js/chainevents.js`, `web/js/claimref.js`, `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/fixtures/replay-hunt-golden.json`.
+- **Rules**: changed `web/js/data.js`, `web/js/descentrank.js`, `web/js/duelsim.js`, `web/js/gearfusion.js`, `web/js/grant.js`, `web/js/huntengine.js`, `web/js/huntsim.js`; added `web/js/mercdeath.js`.
+
 ## [0.1.18] - 2026-12-16
 
 ### Changed

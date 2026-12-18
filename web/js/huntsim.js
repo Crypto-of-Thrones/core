@@ -25,12 +25,17 @@ export const LIVE_FLOOR = 1 - SETTLE_SPREAD;
 
 export const HUNT_MULT = 1;
 
-export function huntRun(heroes, sec, { paid = sec, share = 1, rate, rest, squire, broken, hit, onPay = null, fed = null }) {
+export function huntRun(heroes, sec, { paid = sec, share = 1, rate, rest, squire, broken, hit, onPay = null, fed = null, dead = null, book = null }) {
   const total = Math.max(0, Number(sec) || 0);
   const pace = Math.max(0, Math.min(1, share));
   let t = 0, earned = 0, trial = 0, kills = 0, huntSec = 0, fieldSec = 0, tick = 0;
   while (t < total) {
     const dt = Math.min(HUNT_STEP_S, total - t);
+    if (dead) {
+      for (let i = heroes.length - 1; i >= 0; i--) {
+        if (dead(heroes[i])) { Object.assign(heroes[i], { status: 'idle', castle: false }); heroes.splice(i, 1); }
+      }
+    }
     const field = paidFirst(heroes.filter((h) => h.status === 'work' && !broken(h))).slice(0, FIELD_CAP);
     let onField = 0;
     for (const h of field) {
@@ -48,7 +53,8 @@ export function huntRun(heroes, sec, { paid = sec, share = 1, rate, rest, squire
           trial += x;
           if (onPay) onPay(x, true, h);
         } else {
-          const x = pay * pace * rate(h);
+          const full = pay * pace * rate(h);
+          const x = book ? book(h, full) : full;
           earned += x;
           if (onPay) onPay(x, false, h);
           if (hit(h, shieldWear(h, (pay * SHIELD_HIT.awayPerMin) / 60))) continue;

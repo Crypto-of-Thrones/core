@@ -54,7 +54,13 @@ export function payoutOf(r) {
   const base = (m) => (Number.isSafeInteger(m) && m >= 0 ? BigInt(m) * BASE_PER_MILLI : null);
   const gross = base(v.amount);
   const fee = base(v.fee);
-  return gross === null || fee === null || fee > gross ? null : { gross, fee, net: gross - fee };
+  if (gross === null || fee === null || fee > gross) return null;
+  if (r?.voucher != null) {
+    const own = base(r.amount);
+    const ownFee = r.fee === undefined ? 0n : base(r.fee);
+    if (own === null || ownFee === null || ownFee > own || own - ownFee !== gross - fee) return null;
+  }
+  return { gross, fee, net: gross - fee };
 }
 
 export function claimPays(claim, r) {
