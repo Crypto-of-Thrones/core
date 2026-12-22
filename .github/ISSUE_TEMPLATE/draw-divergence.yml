@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Thank you for checking a draw. If this could be exploited to predict or choose an outcome,
-        stop here and write to hi@cot.gg instead (see SECURITY.md).
+        stop here and write to security@cot.gg instead (see SECURITY.md).
   - type: input
     id: account
     attributes:

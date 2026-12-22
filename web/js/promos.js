@@ -119,7 +119,7 @@ export const FIGHT_HOUR = {
 };
 
 export const MUSTER = {
-  id: 'host_muster', kind: 'event', name: "The Host's Muster", tag: t('promos.muster.tag', null, 'Invite event'), art: 'offers/trophy.png', days: 7, schedule: null,
+  id: 'host_muster', kind: 'event', name: t('data.referralEvent.name', null, "The Host's Muster"), tag: t('promos.muster.tag', null, 'Invite event'), art: 'offers/trophy.png', days: 7, schedule: null,
 };
 
 export const musterLive = (windows, now) => windowState(windows[MUSTER.id], now) === 'live';

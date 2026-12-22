@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report vulnerabilities privately, by e-mail to **hi@cot.gg** with the subject
+Please report vulnerabilities privately, by e-mail to **security@cot.gg** with the subject
 `security`. Do not open a public issue, pull request or discussion for a vulnerability before it
 is fixed.
 
@@ -13,6 +13,20 @@ Include, as far as you can:
 - the impact you expect (for example a draw that can be predicted, a ledger entry that verifies
   while it should not, or a program instruction that moves funds it should not);
 - whether the issue is already public or known to others.
+
+## Report rules
+
+These follow sections 3 and 7 of the security policy at https://cot.gg/security:
+
+- One researcher is one person with one payout wallet. Accounts that share a payout wallet count as one
+  researcher: one reward per bug and one shared report limit.
+- At most 3 reports per researcher in 24 hours. Extra reports are closed without review.
+- A reward needs a reproducible proof of concept run on localnet or a local fork, with evidence (the commit
+  tested, the transaction signature or the ledger seq). Reports without a working PoC, including reports from
+  automated tools or models, are closed without reply.
+- Repeated invalid or automated reports lead to a ban from the program.
+- For duplicates, only the first complete report with a working PoC counts.
+- The classes listed as not eligible in section 3 of the policy are closed without reply.
 
 ## Response times
 
@@ -64,4 +78,4 @@ We will not pursue or support legal action against you for security research tha
   what is needed to show it;
 - gives us reasonable time to fix the issue before any public disclosure.
 
-If in doubt about whether a test is acceptable, ask first at hi@cot.gg.
+If in doubt about whether a test is acceptable, ask first at security@cot.gg.

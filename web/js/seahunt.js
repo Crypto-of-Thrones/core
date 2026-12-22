@@ -21,6 +21,7 @@ export const SEA_HUNT = Object.freeze({
   crit: 0.1,
   share: 0.85,
   minGuns: 24,
+  tieFrom: Date.UTC(2026, 11, 21) / (15 * 60e3),
 });
 
 export const CREATURES = Object.freeze({
@@ -60,7 +61,7 @@ export function creatureHp(boats) {
   return Math.round(expected(Math.max(SEA_HUNT.minGuns, guns)) * SEA_HUNT.share);
 }
 
-export function runHunt(boats, u0) {
+export function runHunt(boats, u0, event = 0) {
   const list = sealedBoats(boats);
   const rng = sfc32(Math.floor(u0 * 4294967296) >>> 0);
   const hp = creatureHp(list);
@@ -87,7 +88,15 @@ export function runHunt(boats, u0) {
     }
   }
   const killed = last >= 0;
-  return { hp, left, killed, shots, dmg, top: killed ? dmg.indexOf(Math.max(...dmg)) : -1, last };
+  const tie = list.map((_, i) => i);
+  if (event >= SEA_HUNT.tieFrom) {
+    for (let i = tie.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [tie[i], tie[j]] = [tie[j], tie[i]];
+    }
+  }
+  const top = killed ? dmg.reduce((b, d, i) => (d > dmg[b] || (d === dmg[b] && tie[i] < tie[b]) ? i : b), 0) : -1;
+  return { hp, left, killed, shots, dmg, tie, top, last };
 }
 
 export function huntPrize(event, run, i) {
@@ -100,7 +109,7 @@ export function huntPrize(event, run, i) {
 export function huntResult(event, boats, u0, id) {
   const i = sealedBoats(boats).findIndex((b) => b.id === id);
   if (i < 0) return null;
-  const run = runHunt(boats, u0);
-  const place = 1 + run.dmg.filter((d, j) => d > run.dmg[i] || (d === run.dmg[i] && j < i)).length;
+  const run = runHunt(boats, u0, event);
+  const place = 1 + run.dmg.filter((d, j) => d > run.dmg[i] || (d === run.dmg[i] && run.tie[j] < run.tie[i])).length;
   return { creature: creatureOf(event), n: boats.length, killed: run.killed, place, dmg: run.dmg[i], top: run.top === i, last: run.last === i, gems: huntPrize(event, run, i) };
 }

@@ -347,6 +347,12 @@ export function unequipRarityPlan(g, rarity, canTake, max = UNEQUIP_RARITY_MAX) 
   return out;
 }
 
+export function unequipMercPlan(g, mercId) {
+  if (mercId == null || badMerc(mercId)) return [];
+  const slots = g?.mercs?.[mercId] || {};
+  return ALL_SLOTS.filter((s) => slots[s]).map((s) => ({ piece: slots[s], slot: s, off: mercId }));
+}
+
 function takeOff(g, pieceId) {
   for (const s of ALL_SLOTS) if (g.equipped?.[s] === pieceId) g.equipped[s] = null;
   for (const [mid, slots] of Object.entries(g.mercs || {})) {

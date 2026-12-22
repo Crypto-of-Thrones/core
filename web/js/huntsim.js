@@ -28,7 +28,7 @@ export const HUNT_MULT = 1;
 export function huntRun(heroes, sec, { paid = sec, share = 1, rate, rest, squire, broken, hit, onPay = null, fed = null, dead = null, book = null }) {
   const total = Math.max(0, Number(sec) || 0);
   const pace = Math.max(0, Math.min(1, share));
-  let t = 0, earned = 0, trial = 0, kills = 0, huntSec = 0, fieldSec = 0, tick = 0;
+  let t = 0, earned = 0, trial = 0, school = 0, kills = 0, huntSec = 0, fieldSec = 0, tick = 0;
   while (t < total) {
     const dt = Math.min(HUNT_STEP_S, total - t);
     if (dead) {
@@ -52,6 +52,12 @@ export function huntRun(heroes, sec, { paid = sec, share = 1, rate, rest, squire
           const x = pay * pace * rate(h);
           trial += x;
           if (onPay) onPay(x, true, h);
+        } else if (h.school) {
+          const full = pay * pace * rate(h);
+          const x = book ? book(h, full) : full;
+          school += x;
+          if (onPay) onPay(x, 'school', h);
+          if (hit(h, shieldWear(h, (pay * SHIELD_HIT.awayPerMin) / 60))) continue;
         } else {
           const full = pay * pace * rate(h);
           const x = book ? book(h, full) : full;
@@ -67,12 +73,12 @@ export function huntRun(heroes, sec, { paid = sec, share = 1, rate, rest, squire
     if (squire && (tick += dt) >= SQUIRE.tick) { tick = 0; squire(); }
     t += dt;
   }
-  return { earned, trial, kills, huntSec, fieldSec };
+  return { earned, trial, school, kills, huntSec, fieldSec };
 }
 
 export function huntSpan(heroes, from, to, opts) {
   const cuts = [...new Set(heroes.map((h) => h.since).filter((s) => s > from && s < to))].sort((a, b) => a - b);
-  const out = { earned: 0, trial: 0, kills: 0, huntSec: 0, fieldSec: 0 };
+  const out = { earned: 0, trial: 0, school: 0, kills: 0, huntSec: 0, fieldSec: 0 };
   let a = from;
   for (const b of [...cuts, to]) {
     if (b > a) {

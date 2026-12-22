@@ -338,7 +338,7 @@ export function showsMask(d) {
   return false;
 }
 
-const maskedValue = (x) => x === 'hidden' || /(?<![0-9a-f])hidden(?![0-9a-f])/.test(x) || /^.*:\*{8}:\d+$/.test(x);
+const maskedValue = (x) => x === 'hidden' || /(?:^|[^0-9a-f])hidden(?![0-9a-f])/.test(x) || /^.*:\*{8}:\d+$/.test(x);
 
 export const REALM_PRIVATE_KIND = /^(giveawaySeal|giveawayDraw)$/;
 

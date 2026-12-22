@@ -1,9 +1,9 @@
-import { HERO_BOX, BATTLE } from './data.js';
+import { HERO_BOX, BATTLE, heroBoxWeights } from './data.js';
 import { t } from './i18nsafe.js';
 
 const ORDER = Object.keys(HERO_BOX.ranks);
 const RANKS = HERO_BOX.ranks;
-const TOTAL = ORDER.reduce((t, r) => t + RANKS[r].weight, 0);
+const totalOf = (w) => ORDER.reduce((t, r) => t + w[r], 0);
 
 const rank = (r) => ORDER.indexOf(r);
 
@@ -11,14 +11,15 @@ export const isFreeHero = (hero) => hero?.rarity === 'free';
 
 export const pvpBlock = (hero) => (isFreeHero(hero) ? t('hero.pvp.freeBlock', { name: RANKS.common.name }, 'Open a Hero Box to become a {name} and fight in PvP') : '');
 
-export const DESCENT_MIN_RANK = 'uncommon';
+export const DESCENT_MIN_RANK = 'common';
+export const DESCENT_MIN_RANK_CRY1171 = 'uncommon';
 
-export const descentBlock = (hero) => (rank(hero?.rarity) >= rank(DESCENT_MIN_RANK) ? ''
-  : t('hero.descent.minBlock', { name: RANKS[DESCENT_MIN_RANK].name }, 'The Dungeon Descent needs an Uncommon Hero or better ({name} and up). Open Hero Boxes to rank up your Hero.'));
+export const descentBlock = (hero, min = DESCENT_MIN_RANK) => (rank(hero?.rarity) >= rank(min) ? ''
+  : t('hero.descent.minBlock', { name: RANKS[min].name }, 'The Dungeon Descent needs a {name} Hero or better. Open a Hero Box to become a {name} and go down.'));
 
 export const nextRarity = (r) => ORDER[rank(r) + 1] || null;
 
-export const boxChance = (r) => RANKS[r].weight / TOTAL;
+export const boxChance = (r, ts = Date.now()) => { const w = heroBoxWeights(ts); return w[r] / totalOf(w); };
 
 export function boxOutcomes(r) {
   const out = { up: 0, same: 0, none: 0 };
@@ -139,18 +140,19 @@ export function boxesToGuarantee(hero) {
   return at ? at - hero.pity : null;
 }
 
-export function rollBox(rng = Math.random) {
-  let n = rng() * TOTAL;
-  for (const r of ORDER) { if ((n -= RANKS[r].weight) < 0) return r; }
+export function rollBox(rng = Math.random, ts = Date.now()) {
+  const w = heroBoxWeights(ts);
+  let n = rng() * totalOf(w);
+  for (const r of ORDER) { if ((n -= w[r]) < 0) return r; }
   return 'common';
 }
 
-export function openBox(hero, rng = Math.random, fixed = null) {
+export function openBox(hero, rng = Math.random, fixed = null, ts = Date.now()) {
   if (!canOpenBox(hero)) return null;
   const from = hero.rarity;
   hero.pity += 1;
   hero.opened += 1;
-  let rolled = fixed || rollBox(rng);
+  let rolled = fixed || rollBox(rng, ts);
   let forced = false;
   if (!fixed && rank(rolled) <= rank(from) && hero.pity >= RANKS[from].pity) {
     rolled = nextRarity(from);
@@ -161,9 +163,9 @@ export function openBox(hero, rng = Math.random, fixed = null) {
   return { rolled, from, to: hero.rarity, up, forced, refund: !up && rolled === from ? boxRefund() : 0 };
 }
 
-export function openBatch(hero, n, rng = Math.random) {
+export function openBatch(hero, n, rng = Math.random, ts = Date.now()) {
   const boxes = [];
-  while (boxes.length < n && canOpenBox(hero)) boxes.push(openBox(hero, rng));
+  while (boxes.length < n && canOpenBox(hero)) boxes.push(openBox(hero, rng, null, ts));
   const unopened = n - boxes.length;
   const paid = n * HERO_BOX.price;
   const refund = boxes.reduce((t, x) => t + x.refund, 0);

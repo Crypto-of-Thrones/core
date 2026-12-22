@@ -6,6 +6,7 @@ export const LEVEL_TARGETS = Object.freeze(['castle', ...Object.keys(YARDS)]);
 export const WORKYARD = Object.freeze({
   workerCost: 1000,
   rate: 12,
+  rarity: Object.freeze({ common: 100, uncommon: 110, rare: 120, epic: 135, legendary: 155, mythic: 180 }),
   levelBonus: 10,
   storeHours: 24,
   capBase: 2,
@@ -18,26 +19,40 @@ export const WORKYARD = Object.freeze({
   }),
 });
 
-export const WALL = Object.freeze({ levels: 10, levelWood: 10000, defense: 10 });
+export const WALL = Object.freeze({ levels: 100, levelWood: 10000, defense: 1, stages: 10 });
 export const WALL_WOOD = WALL.levels * WALL.levelWood;
+export const wallStage = (n) => Math.floor((Math.max(0, Math.min(WALL.levels, n)) * WALL.stages) / WALL.levels);
 
 const HOUR = 3600e3;
 const lvl = (x, max) => (Number.isSafeInteger(x) && x >= 1 && x <= max ? x : 1);
 const count = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
 
+const staffId = (id) => typeof id === 'string' && /^s[1-9][0-9]{0,8}$/.test(id);
+
 export function normalizeWorkyard(r, now = 0) {
   const src = r && typeof r === 'object' ? r : {};
   const yards = {};
+  const seen = new Set();
   for (const k of Object.keys(YARDS)) {
     const y = src.yards?.[k] && typeof src.yards[k] === 'object' ? src.yards[k] : {};
-    yards[k] = { workers: count(y.workers), level: lvl(y.level, WORKYARD.yardMax), at: Number.isFinite(y.at) ? y.at : now, held: count(y.held) };
+    const crew = [];
+    for (const c of Array.isArray(y.crew) ? y.crew : []) {
+      if (!Array.isArray(c) || !staffId(c[0]) || seen.has(c[0]) || !Object.hasOwn(WORKYARD.rarity, c[1])) continue;
+      seen.add(c[0]);
+      crew.push([c[0], c[1]]);
+    }
+    yards[k] = { workers: count(y.workers), level: lvl(y.level, WORKYARD.yardMax), at: Number.isFinite(y.at) ? y.at : now, held: count(y.held), crew };
   }
   return { castle: lvl(src.castle, WORKYARD.castleMax), stone: count(src.stone), wood: count(src.wood), wall: Math.min(WALL_WOOD, count(src.wall)), yards };
 }
 
 export const capOf = (castle) => WORKYARD.capBase + lvl(castle, WORKYARD.castleMax);
 
-export const ratePerHour = (y) => (count(y?.workers) * WORKYARD.rate * (100 + WORKYARD.levelBonus * (lvl(y?.level, WORKYARD.yardMax) - 1))) / 100;
+export const headsOf = (y) => count(y?.workers) + (Array.isArray(y?.crew) ? y.crew.length : 0);
+
+const powerOf = (y) => count(y?.workers) * 100 + (Array.isArray(y?.crew) ? y.crew : []).reduce((s, c) => s + (WORKYARD.rarity[c?.[1]] || 0), 0);
+
+export const ratePerHour = (y) => (powerOf(y) * WORKYARD.rate * (100 + WORKYARD.levelBonus * (lvl(y?.level, WORKYARD.yardMax) - 1))) / 10000;
 
 export const storeOf = (y) => Math.floor(ratePerHour(y) * WORKYARD.storeHours);
 
@@ -61,7 +76,40 @@ export const levelOf = (r, target) => (target === 'castle' ? r.castle : r.yards[
 
 export function hireBlock(r, yard) {
   if (!Object.hasOwn(YARDS, yard)) return 'yardSite';
-  return r.yards[yard].workers >= capOf(r.castle) ? 'yardCap' : '';
+  return headsOf(r.yards[yard]) >= capOf(r.castle) ? 'yardCap' : '';
+}
+
+export const HIRE_UNTIL = Date.UTC(2026, 11, 26, 3);
+
+export const YARDS_FROM = HIRE_UNTIL;
+
+export const yardsOpen = (now) => now >= YARDS_FROM;
+
+export function postBlock(r, yard, id, rarity) {
+  if (!Object.hasOwn(YARDS, yard)) return 'yardSite';
+  if (!staffId(id) || !Object.hasOwn(WORKYARD.rarity, rarity)) return 'yardWorker';
+  if (Object.values(r.yards).some((y) => y.crew.some((c) => c[0] === id))) return 'yardBusy';
+  return headsOf(r.yards[yard]) >= capOf(r.castle) ? 'yardCap' : '';
+}
+
+export function postWorker(r, yard, id, rarity, now) {
+  const y = r.yards[yard];
+  bank(y, now);
+  y.crew.push([id, rarity]);
+  return { from: headsOf(y) - 1, to: headsOf(y) };
+}
+
+export function unpostBlock(r, yard, id) {
+  if (!Object.hasOwn(YARDS, yard)) return 'yardSite';
+  return r.yards[yard].crew.some((c) => c[0] === id) ? '' : 'yardWorker';
+}
+
+export function unpostWorker(r, yard, id, now) {
+  const y = r.yards[yard];
+  bank(y, now);
+  const i = y.crew.findIndex((c) => c[0] === id);
+  const [, rarity] = y.crew.splice(i, 1)[0];
+  return { rarity, from: headsOf(y) + 1, to: headsOf(y) };
 }
 
 export function hireWorker(r, yard, now) {

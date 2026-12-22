@@ -1,5 +1,5 @@
 
-import { WHEEL_PACKS } from './data.js';
+import { WHEEL_PACKS, noLevelScrolls } from './data.js';
 import { t } from './i18nsafe.js';
 
 export const HOUR_MS = 3600e3;
@@ -29,6 +29,7 @@ export const WHEEL = [
 
 export const WHEEL_BEFORE_CRY1260 = Object.freeze({ 6: [{ kind: 'joust', n: 1 }] });
 const WHEEL_W = WHEEL.reduce((t, x) => t + x.w, 0);
+export const wheelItems = (wedge, now = Date.now()) => noLevelScrolls(WHEEL[wedge].items, now);
 
 export const WHEEL_TURN_MS = 4600;
 export const WHEEL_SPIN_MS = WHEEL_TURN_MS + 450;
@@ -37,10 +38,10 @@ export const WHEEL_ALL_MAX = 100;
 export const WHEEL_ALL_ASK = 10;
 export const WHEEL_ALL_MS = 1200;
 
-export function wheelOdds() {
+export function wheelOdds(now = Date.now()) {
   const odds = WHEEL.map((x, i) => {
     const tenths = (x.w * 1000) / WHEEL_W;
-    return { i, items: x.items, n: Math.floor(tenths), rest: tenths - Math.floor(tenths) };
+    return { i, items: wheelItems(i, now), n: Math.floor(tenths), rest: tenths - Math.floor(tenths) };
   });
   let left = 1000 - odds.reduce((s, o) => s + o.n, 0);
   for (const o of [...odds].sort((a, b) => b.rest - a.rest)) if (left-- > 0) o.n++;
@@ -157,7 +158,7 @@ export function takeSpin(rec, now = Date.now(), rng = null) {
   if (!spinReady(rec, now)) return null;
   rec.spin = dayOf(now);
   const wedge = rng ? wedgeAt(rng()) : wedgeOf(rec.seed, rec.spin);
-  return { wedge, items: WHEEL[wedge].items };
+  return { wedge, items: wheelItems(wedge, now) };
 }
 
 const PAID_DAY0 = 1 << 24;
@@ -169,14 +170,14 @@ export function addSpins(rec, i) {
   rec.bought += p.n;
   return p.n;
 }
-export function takePaidSpin(rec, rng = null) {
+export function takePaidSpin(rec, rng = null, now = Date.now()) {
   if (rec.bought < 1) return null;
   rec.bought -= 1;
   const wedge = rng ? wedgeAt(rng()) : wedgeOf(rec.seed, PAID_DAY0 + rec.paid);
   rec.paid += 1;
-  return { wedge, items: WHEEL[wedge].items, paid: true };
+  return { wedge, items: wheelItems(wedge, now), paid: true };
 }
-export const takeAnySpin = (rec, now = Date.now(), freeOk = true, rng = null) => (freeOk && takeSpin(rec, now, rng)) || takePaidSpin(rec, rng);
+export const takeAnySpin = (rec, now = Date.now(), freeOk = true, rng = null) => (freeOk && takeSpin(rec, now, rng)) || takePaidSpin(rec, rng, now);
 export const spinsLeft = (rec, now = Date.now(), freeOk = true) => (freeOk && spinReady(rec, now) ? 1 : 0) + rec.bought;
 export const spinValue = (value) => WHEEL.reduce((t, x) => t + (x.w / WHEEL_W) * x.items.reduce((s, it) => s + value(it), 0), 0);
 

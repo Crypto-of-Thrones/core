@@ -357,7 +357,7 @@ stays in the reward vault; the name is kept from the first version of the progra
 | Framework | Anchor 1.2.2, Solana 3.1.10 toolchain (`programs/Anchor.toml`) |
 | Executable hash (`solana-verify get-program-hash`) | `a6052efd769d1663a478ee60bbd6bb9b8b9abca6c28cc2f5e67c185ffebd0653` (build of core v0.1.16, SBPF v3) |
 | SHA-256 of the deployed `cot_core.so` (684,040 bytes) | `3d9080fe3b08c59698d87a275987d5d5d2facab1cae5f2c1a932a70915df3cd2` |
-| Upgrade authority | a Squads multisig vault (2 of 3 signers, 24 hour time lock); read it on chain with `solana program show <program id>` |
+| Upgrade authority | a Squads multisig vault (2 of 3 signers, 48 hour time lock); read it on chain with `solana program show <program id>` |
 | Devnet beta program | `9Ba34xzmNb9WP8YrhRi2brwnFJLdNsAZrQmgA6FRK5k4` (built with the cargo feature `devnet`) |
 
 ### Audit scope of the program
@@ -560,7 +560,7 @@ exits 3 when it comes from a `--file` or another `--base`. The account verifies 
 in full in the game's Statement.
 
 **I found a divergence. What now?** Open a "Draw divergence" or "Verification bug" issue with the
-account, the entry `seq` and the verifier output. If it could be exploited, write to hi@cot.gg
+account, the entry `seq` and the verifier output. If it could be exploited, write to security@cot.gg
 first (see [SECURITY.md](SECURITY.md)).
 
 ## Security reviews
@@ -594,12 +594,13 @@ In plain words:
 - **On the Change Date** (2030-11-18), each version becomes available under the Apache License 2.0.
 
 This is the "Additional Use Grant" of the license. The license text is authoritative; for other
-uses, write to hi@cot.gg.
+uses, write to legal@cot.gg.
 
 ## Official links
 
 - Website: [cot.gg](https://cot.gg)
 - Wiki: [cot.gg/wiki](https://cot.gg/wiki)
 - Security policy: [cot.gg/security](https://cot.gg/security)
-- Contact: hi@cot.gg
+- Contact: hi@cot.gg (vulnerability reports: security@cot.gg; player support: support@cot.gg;
+  licensing: legal@cot.gg)
 - drand quicknet: [docs.drand.love](https://docs.drand.love)

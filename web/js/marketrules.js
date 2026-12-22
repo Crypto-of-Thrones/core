@@ -9,6 +9,13 @@ export const MARKET_RES = ['wood', 'stone'];
 export const RES_PRICE_CAP = 1;
 export const resCapOf = (l) => (MARKET_RES.includes(l.res?.key) ? RES_PRICE_CAP : 0) * (l.res?.n || 0);
 
+export const unitFloorOf = (l) => (l.kind === 'food' ? foodCapOf({ food: { key: l.food?.key, n: 1 } })
+  : l.kind === 'res' ? resCapOf({ res: { key: l.res?.key, n: 1 } }) : 0) * MARKET.lotFloorShare;
+export const lotFloorOf = (l) => {
+  const n = l.kind === 'food' ? l.food?.n : l.kind === 'res' ? l.res?.n : 0;
+  return Number.isSafeInteger(n) && n > 0 ? Math.ceil(Math.round(n * unitFloorOf(l) * 1e6) / 1e6) : 0;
+};
+
 const gearFloorOf = (l) => (l.kind !== 'gear' ? 0 : JEWEL_SLOTS[l.item?.slot]
   ? (MARKET.jewelFloor[l.item?.rarity]?.[forgeLevelOf(l.item?.forge)] || 0)
   : (MARKET.gearFloor[l.item?.rarity] || 0) * 2 ** forgeLevelOf(l.item?.forge));
@@ -46,13 +53,13 @@ export const valueOf = (l) => (l.kind === 'food' || l.kind === 'res' ? 0 :l.kind
   : l.kind === 'squire' ? (l.shop > 0 ? l.shop : SQUIRE.base)
   : l.kind === 'horse' ? (l.horse.rarity === HORSE_FUSION.to ? HORSE_FUSION.count * MARKET.horseBase[HORSE_FUSION.from] : MARKET.horseBase[l.horse.rarity])
   : l.kind === 'gem' ? MARKET.gemBase[l.gem.key] * l.gem.n : CASTLES[l.tier].price);
-export const floorOf = (l) => (l.kind === 'hero' ? heroListFloor(HEROES[l.hero.key].rarity, l.hero) : l.kind === 'squire' ? squireFloorOf(l.shop) : l.kind === 'gem' ? gemFloorOf(l) : gearFloorOf(l));
+export const floorOf = (l) => (l.kind === 'hero' ? heroListFloor(HEROES[l.hero.key].rarity, l.hero) : l.kind === 'squire' ? squireFloorOf(l.shop) : l.kind === 'gem' ? gemFloorOf(l) : l.kind === 'food' || l.kind === 'res' ? lotFloorOf(l) : gearFloorOf(l));
 export function priceRange(value, floor = 0) {
   const lo = Math.max(roundTo(value * MARKET.minPrice, 100), floor);
   return [lo, Math.max(lo, roundTo(value * MARKET.maxPrice, 100))];
 }
-export const rangeOf = (l) => (l.kind === 'food' ? [1, foodCapOf(l)]
-  : l.kind === 'res' ? [1, resCapOf(l)]
+export const rangeOf = (l) => (l.kind === 'food' ? [Math.max(1, lotFloorOf(l)), foodCapOf(l)]
+  : l.kind === 'res' ? [Math.max(1, lotFloorOf(l)), resCapOf(l)]
   :l.kind === 'horse'
   ? [l.horse.rarity === HORSE_FUSION.to ? MARKET.horseFloorMythic : MARKET.horseFloor[l.horse.rarity], priceRange(valueOf(l))[1]]
   : l.kind === 'hero' && FLAT_FLOOR.has(HEROES[l.hero.key].rarity) ? [floorOf(l), Math.max(floorOf(l), priceRange(valueOf(l))[1])]

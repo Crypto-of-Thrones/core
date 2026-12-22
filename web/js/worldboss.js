@@ -147,6 +147,7 @@ export const WORLD_BOSSES = [
 for (const b of WORLD_BOSSES) { livePrices(b, ['entry', 'roomFee']); liveIndexed(b, ['eventsFund']); }
 
 export let WORLD_BOSS = WORLD_BOSSES[0];
+export const worldBossNow = () => WORLD_BOSS;
 
 export const bossById = (id) => WORLD_BOSSES.find((b) => b.id === id) || null;
 
@@ -760,7 +761,7 @@ export function eventPot(w, f, fund = null) {
   const toPot = Math.floor((paid * WORLD_BOSS.potPct) / 100);
   const fixed = w.start >= WB_PRIZE_FROM;
   const cap = w.start >= WB_POOL_CAP_FROM ? WB_POOL_CAP : Infinity;
-  const share = fixed ? Math.min(base, WB_PRIZE) : Math.min(events, cap);
+  const share = fixed ? Math.min(base, wbPrize(w.start)) : Math.min(events, cap);
   const pool = share + toPot;
   const bonus = !fixed && f.killStep != null ? Math.min(Math.floor((pool * WORLD_BOSS.killBonusPct) / 100), cap - share) : 0;
   return { fund: base, events: share, entries, rooms: f.fees, paid, toPot, burned: paid - toPot, pool, bonus, total: pool + bonus };
@@ -770,6 +771,9 @@ export const WB_POOL_CAP = 10000;
 export const WB_POOL_CAP_FROM = Date.UTC(2026, 11, 5);
 export const WB_PRIZE = 100000;
 export const WB_PRIZE_FROM = Date.UTC(2026, 11, 13, 0, 30);
+export const WB_PRIZE2 = 20000;
+export const WB_PRIZE2_FROM = Date.UTC(2026, 11, 19, 22, 0);
+export const wbPrize = (start) => (start >= WB_PRIZE2_FROM ? WB_PRIZE2 : WB_PRIZE);
 
 export const medalCuts = (n) => ({ gold: Math.max(1, Math.ceil((n * WORLD_BOSS.goldPct) / 100)), silver: Math.max(1, Math.ceil((n * WORLD_BOSS.silverPct) / 100)) });
 

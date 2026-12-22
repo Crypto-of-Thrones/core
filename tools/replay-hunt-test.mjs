@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HEROES, PVP, CASTLES, FARM, FARM_ROI, heroOpen } from '../web/js/data.js';
 import { maxEnergyOf } from '../web/js/hunt.js';
-import { maxShieldOf, MINT_TIER } from '../web/js/data.js';
+import { maxShieldOf, MINT_TIER, FARM_DAYS_FROM, FARM_DAYS_NEXT, farmDaysAt } from '../web/js/data.js';
 import { spreadOf, LIVE_FLOOR, HUNT_MULT } from '../web/js/huntsim.js';
 import { auditEntryHash, GENESIS } from '../web/js/net.js';
 import { deriveOutcome } from '../web/js/drand.js';
@@ -395,6 +395,23 @@ await test('a leg replays only on a castle bonus and FARM.days table the game pa
   assert.equal(tampered((l) => { l.farmDays = { ...l.farmDays, common: 1 }; }), 'farmDays');
   assert.equal(tampered((l) => { l.castle = 1; l.castleBonus = 999; }), 'castle');
   assert.equal(tampered((l) => { l.castle = 1; l.castleBonus = RECORDED_CASTLE_BONUS[1]; }), undefined);
+});
+
+await test('CRY-1557: a leg from FARM_DAYS_FROM on is paid with FARM_DAYS_NEXT, and no earlier leg may claim it', () => {
+  assert.ok(farmDaysKnown(FARM_DAYS_NEXT));
+  assert.deepEqual(farmDaysAt(FARM_DAYS_FROM - 1), FARM.days);
+  assert.deepEqual(farmDaysAt(FARM_DAYS_FROM), FARM_DAYS_NEXT);
+  const realm = { emission: 1, index: 1, farmDays: { ...FARM.days } };
+  const before = legInput(roster(), FARM_DAYS_FROM - HOUR, FARM_DAYS_FROM, { live: true, ...RULES, realm });
+  const after = legInput(roster(), FARM_DAYS_FROM, FARM_DAYS_FROM + HOUR, { live: true, ...RULES, realm });
+  assert.deepEqual(before.farmDays, FARM.days);
+  assert.deepEqual(after.farmDays, FARM_DAYS_NEXT);
+  for (const r of Object.keys(FARM.days)) assert.ok(FARM_DAYS_NEXT[r] < FARM.days[r], r);
+  const mult = spreadOf(0.73);
+  const why = (leg) => { const e = { v: ENGINE_V, legs: [leg] }; return checkHour(refsOf(e, replayHour(e), mult), PVP.share).why; };
+  assert.equal(why(structuredClone(before)), undefined);
+  assert.equal(why({ ...structuredClone(before), farmDays: { ...FARM_DAYS_NEXT } }), 'farmDays', 'an hour before the instant cannot claim the faster table');
+  assert.equal(why(structuredClone(after)), undefined);
 });
 
 await test('the return cut stays 0 <= roiVault <= roiCut <= earned', () => {

@@ -9,7 +9,22 @@ export const STAKE_POOLS = ['farm', 'mint', 'potion'];
 export const LOCK_DAYS = 15;
 export const LOCK_POOLS = ['mint', 'potion'];
 
-export const lotLocked = (lot, now) => Number.isFinite(lot?.lk) && now < lot.lk;
+export const MINT_CLOSED_AT = Date.UTC(2026, 11, 19, 9, 5);
+export const CLOSED_POOLS = ['mint'];
+
+let closeAt = MINT_CLOSED_AT;
+
+export function setStakeCloseForTest(at) {
+  if (globalThis.COT_TEST_HOOKS !== true) throw new Error('setStakeCloseForTest: test hooks are off (globalThis.COT_TEST_HOOKS)');
+  closeAt = at ?? MINT_CLOSED_AT;
+}
+
+export const poolClosed = (pool, now) => CLOSED_POOLS.includes(pool) && now >= closeAt;
+
+export const lotReleased = (lot, now) => !!lot && poolClosed(lot.pool, now)
+  && (!Number.isFinite(lot.lk) || lot.lk - LOCK_DAYS * DAY < closeAt || lot.lk <= lot.at + LOCK_DAYS * DAY);
+
+export const lotLocked = (lot, now) => Number.isFinite(lot?.lk) && now < lot.lk && !lotReleased(lot, now);
 
 function lockLot(lot, now) {
   if (LOCK_POOLS.includes(lot.pool)) lot.lk = Math.max(Number.isFinite(lot.lk) ? lot.lk : 0, now + LOCK_DAYS * DAY);
@@ -50,6 +65,7 @@ export const lotDays = (lot, now) => Math.max(0, Math.floor((now - lot.at) / DAY
 export const lotMatured = (lot, now) => lotDays(lot, now) >= ECONOMY.stake.days;
 
 export function lotFeePct(lot, now) {
+  if (lotReleased(lot, now)) return 0;
   const s = ECONOMY.stake;
   return (s.feeStartPct * Math.max(0, s.days - lotDays(lot, now))) / s.days;
 }
@@ -72,16 +88,20 @@ export const stakedUsd = (e, pool) => e.stake.lots.reduce((t, l) => t + (l.pool 
 const stakedCot = (e, pool) => e.stake.lots.reduce((t, l) => t + (l.pool === pool && !(l.usd > 0) ? l.amount : 0), 0);
 
 const poolRate = (e, pool) => Math.min(poolCap(pool), stakeValue(pool, stakedCot(e, pool)) + usdValue(pool, stakedUsd(e, pool)));
-export const stakeRates = (e) => ({ mint: poolRate(e, 'mint'), potion: poolRate(e, 'potion') });
+export const stakeRates = (e, now) => ({
+  mint: now !== undefined && poolClosed('mint', now) ? 0 : poolRate(e, 'mint'),
+  potion: now !== undefined && poolClosed('potion', now) ? 0 : poolRate(e, 'potion'),
+});
 
 export function accrueStake(e, now) {
   const s = e.stake;
-  const days = Math.max(0, now - s.at) / DAY;
+  const from = s.at;
   s.at = Math.max(s.at, now);
   const r = stakeRates(e);
   const out = {};
   for (const k of ['mint', 'potion']) {
-    s.prog[k] += r[k] * days;
+    const end = CLOSED_POOLS.includes(k) ? Math.min(now, closeAt) : now;
+    s.prog[k] += r[k] * (Math.max(0, end - from) / DAY);
     out[k] = Math.floor(s.prog[k] + 1e-9);
     s.prog[k] = Math.max(0, s.prog[k] - out[k]);
   }

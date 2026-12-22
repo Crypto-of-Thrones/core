@@ -1,5 +1,5 @@
 import { DEATH_FROM, DEATH_FARM, deathOf, bookFarm } from './mercdeath.js';
-import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, mythicFarmAt, GEAR_SET_FARM, GEAR_SET_FROM } from './data.js';
+import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, mythicFarmAt, GEAR_SET_FARM, GEAR_SET_FROM, FARM_DAYS_FROM, FARM_DAYS_NEXT } from './data.js';
 import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
@@ -51,7 +51,7 @@ export const LIVE_AHEAD = Object.freeze([
 
 export const liveAheadOk = (actionId, from, f) => !!f && LIVE_AHEAD.some((x) => x.actionId === actionId && x.from === from && x.chest === f.chest && x.war === f.war);
 
-export const HERO_FIELDS = ['id', 'key', 'level', 'energy', 'shield', 'status', 'castle', 'hold', 'pin', 'battery', 'since', 'trial', 'ate', 'mint', 'fedUntil', 'horseFarm', 'gearFarm', 'gearUntil', 'born', 'farmed'];
+export const HERO_FIELDS = ['id', 'key', 'level', 'energy', 'shield', 'status', 'castle', 'hold', 'pin', 'battery', 'since', 'trial', 'ate', 'mint', 'fedUntil', 'horseFarm', 'gearFarm', 'gearUntil', 'born', 'farmed', 'school', 'paused'];
 
 export const FIGHT_Q = FIGHT_DAILY.step;
 
@@ -78,6 +78,7 @@ function farmMultsOf(input) {
 export function heroSnap(h) {
   const out = {};
   for (const k of HERO_FIELDS) if (h[k] !== undefined) out[k] = h[k];
+  if (out.school) out.school = { lid: out.school.lid, pct: out.school.pct, until: out.school.until };
   return out;
 }
 
@@ -92,7 +93,7 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, ca
     castle: Number.isInteger(castle) && CASTLES[castle] ? castle : -1,
     ...(Number.isInteger(castle) && CASTLES[castle] ? { castleBonus: CASTLES[castle].bonus } : {}),
     ...(CASTLES[castle] && Number.isInteger(castle2) && CASTLES[castle2] && from >= CASTLE2_FROM ? { castle2, castle2Bonus: CASTLES[castle2].bonus } : {}),
-    farmDays: { ...(realm?.farmDays || FARM.days) },
+    farmDays: { ...(from >= FARM_DAYS_FROM ? FARM_DAYS_NEXT : realm?.farmDays || FARM.days) },
     autoSend: autoSend !== false,
     keep: !!keep,
     hunger: !!hunger,
@@ -112,7 +113,7 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, ca
     lots: (lots || []).filter((l) => l && l.pool === 'farm').map((l) => ({ pool: 'farm', amount: l.amount, at: l.at })),
     heroes: heroes.map((h) => {
       const s = withFarmPct(withFarmPct(mintConvert(heroSnap(h), from), 'horseFarm', horseFarm), 'gearFarm', gearFarm);
-      if (!(to > DEATH_FROM)) { delete s.born; delete s.farmed; }
+      if (!(to > DEATH_FROM)) { delete s.born; delete s.farmed; delete s.paused; }
       return s.gearFarm !== undefined ? withFarmPct(s, 'gearUntil', gearUntil) : (delete s.gearUntil, s);
     }),
   };
@@ -228,8 +229,11 @@ export function runLeg(input, heroes = null, tap = null) {
   const q = {};
   let at = input.from;
   let sent = 0;
-  const onPay = live || tap ? (x, trial, h) => {
-    if (live) {
+  const schoolBy = {};
+  const rented = list.some((h) => h.school);
+  const onPay = live || tap || rented ? (x, trial, h) => {
+    if (trial === 'school') schoolBy[h.id] = (schoolBy[h.id] || 0) + x;
+    else if (live) {
       const k = Math.floor(at / FIGHT_Q);
       q[k] ||= [0, 0];
       q[k][trial ? 1 : 0] += x;
@@ -276,10 +280,12 @@ export function runLeg(input, heroes = null, tap = null) {
           sent += off.filter((h) => h.status === 'work').length;
         } : null,
         broken: brokenOf, hit: hitShieldOf, onPay,
-        ...(input.to > DEATH_FROM ? { dead: (h) => deathOf(h, at) !== null, book: (h, x) => bookFarm(h, x, at) } : {}),
+        ...(input.to > DEATH_FROM || rented ? { dead: (h) => (input.to > DEATH_FROM && deathOf(h, at) !== null) || schoolOver(h, at) } : {}),
+        ...(input.to > DEATH_FROM ? { book: (h, x) => bookFarm(h, x, at) } : {}),
       };
     });
     const out = live ? { ...run, q } : run;
+    if (Object.keys(schoolBy).length) out.schoolBy = schoolBy;
     if (meals.length) out.meals = meals;
     return sent ? { ...out, sent } : out;
   } finally {
@@ -323,6 +329,7 @@ export function fightBonus(wins, q, locked) {
 export const carryLeg = (acc, run) => ({
   earned: (acc?.earned || 0) + run.earned,
   trial: (acc?.trial || 0) + run.trial,
+  ...(run.schoolBy || acc?.schoolBy ? { schoolBy: addSchool(addSchool({}, acc?.schoolBy), run.schoolBy) } : {}),
   kills: (acc?.kills || 0) + run.kills,
   fieldSec: (acc?.fieldSec || 0) + run.fieldSec,
   ...(run.q || acc?.q ? { q: addQuarters(addQuarters({}, acc?.q), run.q) } : {}),
@@ -339,8 +346,39 @@ export function replayHour(engine, fight = []) {
     trial: acc.trial + (fb ? fb.trial : 0),
     kills: acc.kills,
     fieldSec: acc.fieldSec,
+    ...(acc.schoolBy ? { schoolBy: acc.schoolBy } : {}),
   };
 }
+
+function addSchool(a, b) {
+  for (const [k, x] of Object.entries(b || {})) a[k] = (a[k] || 0) + x;
+  return a;
+}
+
+const schoolOver = (h, at) => !!h.school && !(at < h.school.until);
+
+export const SCHOOL_PCT = Object.freeze({ min: 25, max: 50 });
+
+export function schoolSplit(gross, pct, mult, warShare) {
+  const earned = Math.max(0, Math.floor(gross * mult * 1000));
+  const war = Math.round(earned * warShare);
+  const net = earned - war;
+  const student = Math.floor((net * pct) / 100);
+  return { earned, war, student, owner: net - student };
+}
+
+export function schoolRows(schoolBy, legs, mult, warShare) {
+  const rows = [];
+  for (const [id, gross] of Object.entries(schoolBy || {})) {
+    let sc = null;
+    for (const leg of legs || []) { sc = (leg.heroes || []).find((h) => h.id === id)?.school || null; if (sc) break; }
+    if (!sc) throw new Error(`hunt engine: rented mercenary ${id} without its contract`);
+    rows.push({ id, lid: sc.lid, pct: sc.pct, gross, ...schoolSplit(gross, sc.pct, mult, warShare) });
+  }
+  return rows;
+}
+
+export const schoolSum = (rows, k) => (Array.isArray(rows) ? rows.reduce((s, r) => s + (r?.[k] || 0), 0) : 0);
 
 export function legEnergyBreaks(legs, eps = 0) {
   const out = [];
@@ -378,6 +416,7 @@ function legsWhy(refs) {
       || !(leg.from >= CASTLE2_FROM) || (leg.castle2Bonus !== CASTLES[leg.castle2].bonus && leg.castle2Bonus !== RECORDED_CASTLE_BONUS[leg.castle2]))) return 'castle2';
     if (leg.farmDays !== undefined && !farmDaysKnown(leg.farmDays)) return 'farmDays';
     if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
+    if (leg.farmDays !== undefined && Object.keys(FARM_DAYS_NEXT).every((r) => leg.farmDays[r] === FARM_DAYS_NEXT[r]) && !(leg.from >= FARM_DAYS_FROM)) return 'farmDays';
     if (leg.hunger === true && leg.hungerHunt !== true && !(leg.from < HUNGER_HUNT_FROM)) return 'hunger';
     if (leg.hungerSlow !== undefined && (leg.hungerSlow !== true || leg.hunger !== true || !hungerSlowAt(leg.from))) return 'hungerSlow';
     if (leg.squireFeed !== undefined && (!Number.isSafeInteger(leg.squireFeed) || leg.squireFeed <= 0 || leg.live !== false || leg.squire !== true || leg.hungerSlow !== true || !squireFeedAt(leg.from))) return 'squireFeed';
@@ -405,6 +444,10 @@ export function legHeroesBad(heroes, from) {
     if (h.gearUntil !== undefined && h.gearFarm === undefined) return true;
     if (h.farmed !== undefined && !(Number.isFinite(h.farmed) && h.farmed >= 0 && h.farmed <= DEATH_FARM)) return true;
     if (h.born !== undefined && !(Number.isFinite(h.born) && h.since >= h.born)) return true;
+    if (h.paused !== undefined && !(Number.isFinite(h.paused) && h.paused > 0 && Number.isFinite(from) && h.paused <= Math.max(0, from - DEATH_FROM))) return true;
+    if (h.off !== undefined) return true;
+    if (h.school !== undefined && !(h.school && Number.isSafeInteger(h.school.pct) && h.school.pct >= SCHOOL_PCT.min && h.school.pct <= SCHOOL_PCT.max
+      && Number.isFinite(h.school.until) && typeof h.school.lid === 'string' && h.school.lid && !h.trial)) return true;
     if (h.fedUntil !== undefined && !(Number.isFinite(h.fedUntil) && Number.isFinite(from) && h.fedUntil <= from + FED_AHEAD_MS())) return true;
   }
   return false;
@@ -425,7 +468,7 @@ export const RECORDED_FARM_DAYS = Object.freeze([
 
 export function farmDaysKnown(days) {
   const same = (a) => Object.keys(FARM.days).every((r) => days?.[r] === a[r]) && Object.keys(days || {}).length === Object.keys(a).length;
-  return same(FARM.days) || RECORDED_FARM_DAYS.some(same);
+  return same(FARM.days) || same(FARM_DAYS_NEXT) || RECORDED_FARM_DAYS.some(same);
 }
 
 export function fightRepeated(fight) {
@@ -449,8 +492,15 @@ export function checkHour(refs, warShare, actionId = null) {
     : Math.round(replay.kills) !== refs.kills ? 'kills'
       : Math.round(replay.fieldSec) !== refs.fieldSec ? 'fieldSec'
         : refs.earned !== Math.max(0, Math.floor(refs.gross * refs.mult * 1000)) ? 'earned'
-          : splitWhy(refs, warShare, actionId);
+          : schoolWhy(refs, replay, warShare) || splitWhy(refs, warShare, actionId);
   return why ? { ok: false, why, replay } : { ok: true, replay };
+}
+
+function schoolWhy(refs, replay, warShare) {
+  let want;
+  try { want = replay.schoolBy ? schoolRows(replay.schoolBy, refs.engine?.legs, refs.mult, warShare) : []; } catch { return 'school'; }
+  if (!want.length) return refs.school === undefined ? null : 'school';
+  return JSON.stringify(refs.school) === JSON.stringify(want) ? null : 'school';
 }
 
 export function roiBoundsOk(refs) {

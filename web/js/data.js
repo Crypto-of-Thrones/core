@@ -203,6 +203,12 @@ export const PITY = [
 export const SUMMON_COST = BALANCE.summon.cost;
 export const summonCost = () => cotPrice(SUMMON_COST);
 export const MINT_TIER = { id: 2, factor: 0.1, plate: '1k', convertAt: Date.UTC(2026, 11, 25, 15) };
+export const LEVEL_UP_END = MINT_TIER.convertAt;
+export const levelUpOpen = (now = Date.now()) => now < MINT_TIER.convertAt;
+export const LEVEL_SCROLL_XP = 120;
+export const noLevelScrolls = (items, now = Date.now()) => (levelUpOpen(now) || !(items || []).some((it) => it.kind === 'level')
+  ? items
+  : items.map((it) => (it.kind === 'level' ? { kind: 'xp', n: LEVEL_SCROLL_XP * (it.n || 1) } : it)));
 const mintField = (h) => h?.mint === MINT_TIER.id;
 export const isMintTier = (h, now = Date.now()) => mintField(h) || (!!h && !h.trial && now >= MINT_TIER.convertAt);
 export const mintFarmMult = (h, now) => (isMintTier(h, now) ? MINT_TIER.factor : 1);
@@ -230,6 +236,12 @@ export const FARM = {
   levelCap: 0.5,
   waveShare: 0.1,
 };
+
+export const FARM_DAYS_FROM = Date.UTC(2026, 11, 26, 3);
+
+export const FARM_DAYS_NEXT = Object.freeze({ common: 63.15, uncommon: 46.59, rare: 34.23, epic: 26.11, legendary: 17.85, mythic: 14.59 });
+
+export const farmDaysAt = (at) => (at >= FARM_DAYS_FROM ? FARM_DAYS_NEXT : FARM.days);
 
 export const HOUSES = {
   wolf:   { name: 'House Lynxmoor',   beast: 'lynx',       motto: 'Patience is a blade.',            colors: ['#9aa5b1', '#3b4652'] },
@@ -476,6 +488,9 @@ export const CASTLES = [
 ];
 export const CASTLE_PRICE_DROP_AT = Date.UTC(2027, 0, 1, 3, 0);
 export const castlePriceAt = (c, at) => (at < CASTLE_PRICE_DROP_AT ? c.priceBefore : c.priceAfter);
+export const castlePriceDropNotice = (date, at = Date.now()) => (at < CASTLE_PRICE_DROP_AT
+  ? t('data.castles.priceDrop', { date: date(CASTLE_PRICE_DROP_AT) }, 'From {date}, every castle costs a tenth of its current price.')
+  : null);
 for (const c of CASTLES) Object.defineProperty(c, 'price', { enumerable: false, configurable: true, get: () => castlePriceAt(c, Date.now()) });
 export const OUTSIDE_REST = 0.5;
 export const castleFarmMult = (c) => 1 + (c ? c.bonus : 0) / 100;
@@ -611,6 +626,8 @@ export const JOUST = {
 };
 export const JOUST_BASE = Object.freeze({ entry: JOUST.entry, win: JOUST.win, pool: JOUST.pool, winBefore: 80, winPreFactor: 40 });
 
+export const JOUST_DAILY = Object.freeze({ prizes: Object.freeze([500, 250, 150]), fund: 'events', perDay: 20 });
+
 export const DUEL = {
   entry: 0,
   win: 0,
@@ -633,15 +650,23 @@ export const HERO_BOX = {
   refund: 0.5,
   batch: [1, 5, 10],
   ranks: {
-    free:      { name: 'Militia Recruit',    power: 100,  weight: 0,    pity: 1,    atk: [5, 8],   def: [6, 14],  hp: 54 },
-    common:    { name: 'Watchman',          power: 200,  weight: 9300, pity: 15,   atk: [10, 17], def: [12, 28],  hp: 108 },
-    uncommon:  { name: 'Sentinel',           power: 300,  weight: 500,  pity: 30,   atk: [12, 21], def: [16, 36],  hp: 118 },
-    rare:      { name: 'Shieldbearer',       power: 450,  weight: 160,  pity: 60,   atk: [15, 26], def: [22, 46],  hp: 130 },
-    epic:      { name: 'Warden',             power: 700,  weight: 30,   pity: 120,  atk: [20, 34], def: [30, 60],  hp: 145 },
-    legendary: { name: 'Lord Protector',     power: 1100, weight: 8,    pity: 240,  atk: [26, 44], def: [40, 78],  hp: 165 },
-    mythic:    { name: 'Aegis of the Realm', power: 1800, weight: 2,    pity: null, atk: [34, 58], def: [52, 100], hp: 190 },
+    free:      { name: 'Militia Recruit',    power: 100,  pity: 1,    atk: [5, 8],   def: [6, 14],  hp: 54 },
+    common:    { name: 'Watchman',           power: 200,  pity: 15,   atk: [10, 17], def: [12, 28],  hp: 108 },
+    uncommon:  { name: 'Sentinel',           power: 300,  pity: 30,   atk: [12, 21], def: [16, 36],  hp: 118 },
+    rare:      { name: 'Shieldbearer',       power: 450,  pity: 60,   atk: [15, 26], def: [22, 46],  hp: 130 },
+    epic:      { name: 'Warden',             power: 700,  pity: 120,  atk: [20, 34], def: [30, 60],  hp: 145 },
+    legendary: { name: 'Lord Protector',     power: 1100, pity: 240,  atk: [26, 44], def: [40, 78],  hp: 165 },
+    mythic:    { name: 'Aegis of the Realm', power: 1800, pity: null, atk: [34, 58], def: [52, 100], hp: 190 },
   },
 };
+
+export const HERO_BOX_ODDS_FROM = Date.UTC(2026, 11, 20, 6, 0);
+export const HERO_BOX_WEIGHTS_BEFORE_CRY1536 = Object.freeze({ free: 0, common: 9300, uncommon: 500, rare: 160, epic: 30, legendary: 8, mythic: 2 });
+export const HERO_BOX_WEIGHTS = Object.freeze({ free: 0, common: 5240, uncommon: 3000, rare: 1000, epic: 500, legendary: 250, mythic: 10 });
+export const heroBoxWeights = (ts = Date.now()) => (Number(ts) >= HERO_BOX_ODDS_FROM ? HERO_BOX_WEIGHTS : HERO_BOX_WEIGHTS_BEFORE_CRY1536);
+for (const k of Object.keys(HERO_BOX.ranks)) {
+  Object.defineProperty(HERO_BOX.ranks[k], 'weight', { enumerable: true, get: () => heroBoxWeights()[k] });
+}
 
 export const HERO_RARITIES = {
   free: { label: t('data.rarity.free', null, 'Free'), color: '#8c8c8c', glow: '#c8c8c8', mult: 1.0 },
@@ -664,36 +689,36 @@ export const GEAR_WEAR_FROM = Date.UTC(2026, 11, 16, 12, 0);
 export const EQUIP_COOL = { hours: 12 };
 export const GEAR = {
   helm: {
-    common:    { name: 'Iron Cap',           atk: 0, def: 0,  hp: 1 },
-    uncommon:  { name: 'Steel Sallet',       atk: 0, def: 2,  hp: 2 },
-    rare:      { name: 'Bluesteel Helm',     atk: 0, def: 3,  hp: 3 },
-    epic:      { name: 'Runebound Helm',     atk: 0, def: 4,  hp: 4 },
-    legendary: { name: 'Sunforged Helm',     atk: 0, def: 5,  hp: 5 },
-    mythic:    { name: 'Dragonbone Helm',    atk: 0, def: 10, hp: 10 },
+    common:    { name: t('data.gear.helm.common', null, 'Iron Cap'),              atk: 0, def: 0,  hp: 1 },
+    uncommon:  { name: t('data.gear.helm.uncommon', null, 'Steel Sallet'),        atk: 0, def: 2,  hp: 2 },
+    rare:      { name: t('data.gear.helm.rare', null, 'Bluesteel Helm'),          atk: 0, def: 3,  hp: 3 },
+    epic:      { name: t('data.gear.helm.epic', null, 'Runebound Helm'),          atk: 0, def: 4,  hp: 4 },
+    legendary: { name: t('data.gear.helm.legendary', null, 'Sunforged Helm'),     atk: 0, def: 5,  hp: 5 },
+    mythic:    { name: t('data.gear.helm.mythic', null, 'Dragonbone Helm'),       atk: 0, def: 10, hp: 10 },
   },
   armour: {
-    common:    { name: 'Padded Gambeson',    atk: 0, def: 1,  hp: 1 },
-    uncommon:  { name: 'Steel Hauberk',      atk: 0, def: 2,  hp: 2 },
-    rare:      { name: 'Bluesteel Cuirass',  atk: 0, def: 3,  hp: 3 },
-    epic:      { name: 'Runebound Plate',    atk: 0, def: 4, hp: 4 },
-    legendary: { name: 'Sunforged Plate',    atk: 0, def: 5, hp: 5 },
-    mythic:    { name: 'Dragonbone Carapace', atk: 0, def: 10, hp: 10 },
+    common:    { name: t('data.gear.armour.common', null, 'Padded Gambeson'),     atk: 0, def: 1,  hp: 1 },
+    uncommon:  { name: t('data.gear.armour.uncommon', null, 'Steel Hauberk'),     atk: 0, def: 2,  hp: 2 },
+    rare:      { name: t('data.gear.armour.rare', null, 'Bluesteel Cuirass'),     atk: 0, def: 3,  hp: 3 },
+    epic:      { name: t('data.gear.armour.epic', null, 'Runebound Plate'),       atk: 0, def: 4, hp: 4 },
+    legendary: { name: t('data.gear.armour.legendary', null, 'Sunforged Plate'),  atk: 0, def: 5, hp: 5 },
+    mythic:    { name: t('data.gear.armour.mythic', null, 'Dragonbone Carapace'), atk: 0, def: 10, hp: 10 },
   },
   boots: {
-    common:    { name: 'Leather Boots',      atk: 0, def: 1,  hp: 0 },
-    uncommon:  { name: 'Steel Greaves',      atk: 2, def: 2,  hp: 0 },
-    rare:      { name: 'Bluesteel Sabatons', atk: 3, def: 3,  hp: 0 },
-    epic:      { name: 'Runebound Striders', atk: 4, def: 4,  hp: 0 },
-    legendary: { name: 'Sunforged Treads',   atk: 5, def: 5, hp: 0 },
-    mythic:    { name: 'Dragonbone Stompers', atk: 10, def: 10, hp: 0 },
+    common:    { name: t('data.gear.boots.common', null, 'Leather Boots'),        atk: 0, def: 1,  hp: 0 },
+    uncommon:  { name: t('data.gear.boots.uncommon', null, 'Steel Greaves'),      atk: 2, def: 2,  hp: 0 },
+    rare:      { name: t('data.gear.boots.rare', null, 'Bluesteel Sabatons'),     atk: 3, def: 3,  hp: 0 },
+    epic:      { name: t('data.gear.boots.epic', null, 'Runebound Striders'),     atk: 4, def: 4,  hp: 0 },
+    legendary: { name: t('data.gear.boots.legendary', null, 'Sunforged Treads'),  atk: 5, def: 5, hp: 0 },
+    mythic:    { name: t('data.gear.boots.mythic', null, 'Dragonbone Stompers'),  atk: 10, def: 10, hp: 0 },
   },
   weapon: {
-    common:    { name: 'Iron Shortsword',    atk: 1,  def: 0, hp: 0 },
-    uncommon:  { name: 'Steel Longsword',    atk: 2,  def: 0, hp: 0 },
-    rare:      { name: 'Bluesteel Blade',    atk: 3,  def: 0, hp: 0 },
-    epic:      { name: 'Runebound Sword',    atk: 4, def: 0, hp: 0 },
-    legendary: { name: 'Sunforged Greatblade', atk: 5, def: 0, hp: 0 },
-    mythic:    { name: 'Dragonbone Reaver',  atk: 10, def: 0, hp: 0 },
+    common:    { name: t('data.gear.weapon.common', null, 'Iron Shortsword'),     atk: 1,  def: 0, hp: 0 },
+    uncommon:  { name: t('data.gear.weapon.uncommon', null, 'Steel Longsword'),   atk: 2,  def: 0, hp: 0 },
+    rare:      { name: t('data.gear.weapon.rare', null, 'Bluesteel Blade'),       atk: 3,  def: 0, hp: 0 },
+    epic:      { name: t('data.gear.weapon.epic', null, 'Runebound Sword'),       atk: 4, def: 0, hp: 0 },
+    legendary: { name: t('data.gear.weapon.legendary', null, 'Sunforged Greatblade'), atk: 5, def: 0, hp: 0 },
+    mythic:    { name: t('data.gear.weapon.mythic', null, 'Dragonbone Reaver'),   atk: 10, def: 0, hp: 0 },
   },
 };
 
@@ -721,6 +746,8 @@ export const GEAR_SET_FROM = Date.UTC(2026, 11, 26);
 export const HOMESTEAD = {
   summon: { cost: 2500, batches: [1, 5, 10], start: 0, cap: 100 },
   crew: { cap: 100 },
+  staff: { cost: 500, cap: 100, from: Date.UTC(2026, 11, 26, 3) },
+  trade: { rarity: 'common', per: 2, max: 10, worker: 'common' },
   workers: {
     common:    { name: t('data.homestead.worker.common', null, 'Serf'),             speed: 1.0,  yield: 1.0 },
     uncommon:  { name: t('data.homestead.worker.uncommon', null, 'Cottager'),       speed: 1.1,  yield: 1.1 },
@@ -944,6 +971,7 @@ export const MARKET = {
     mythic: [1600, 1600, 1600, 1600],
   },
   gemFloor: { common: 50, rare: 100, epic: 300, legendary: 500, mythic: 3000 },
+  lotFloorShare: 1 / 3,
   horseTrade: true,
   squireFloorPct: 0.8,
   squireTop: 10000000,
@@ -1015,7 +1043,7 @@ export const REFERRAL = {
 };
 
 export const REFERRAL_EVENT = {
-  name: "The Host's Muster",
+  name: t('data.referralEvent.name', null, "The Host's Muster"),
   potFloor: 250000,
   potShare: 2,
   top: [25, 15, 10, 7.5, 6, 5, 4, 3, 2.5, 2],

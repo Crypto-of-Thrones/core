@@ -6,6 +6,15 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.20] - 2026-12-22
+
+### Changed
+
+- **Verifier**: changed `web/js/ledgerverify.js`, `web/js/net.js`.
+- **CLI**: changed `tools/replay-hunt-test.mjs`.
+- **Rules**: changed `web/js/claims.js`, `web/js/data.js`, `web/js/duelsim.js`, `web/js/gear.js`, `web/js/hero.js`, `web/js/homestead.js`, `web/js/huntengine.js`, `web/js/huntsim.js`, `web/js/joust.js`, `web/js/marketrules.js`, `web/js/mercdeath.js`, `web/js/promos.js`, `web/js/stakerules.js`, `web/js/worldboss.js`; 2 more rule modules the verifier imports.
+- **Repository**: changed `.github/ISSUE_TEMPLATE/config.yml`, `.github/ISSUE_TEMPLATE/draw-divergence.yml`, `.github/ISSUE_TEMPLATE/verification-bug.yml`, `CODE_OF_CONDUCT.md`, `LICENSE`, `README.md`, `SECURITY.md`.
+
 ## [0.1.19] - 2026-12-18
 
 ### Changed

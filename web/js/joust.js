@@ -1,8 +1,9 @@
-import { HEROES, JOUST, RARITIES, HORSES, HORSE_MYTHIC, OPEN_HERO_KEYS } from './data.js';
+import { HEROES, JOUST, JOUST_DAILY, RARITIES, HORSES, HORSE_MYTHIC, OPEN_HERO_KEYS } from './data.js';
 import { combatStats, mixSeed, seeded, maxEnergyOf } from './hunt.js';
 import { pvpFighter, pvpArmor, gearDef, ALL_SLOTS } from './gear.js';
 import { SERVER_MODE } from './buildprofile.js';
 import { prizeShares } from './duel.js';
+import { roundAt, bytesToHex } from './drand.js';
 
 export const JOUST_SIZE = 3;
 
@@ -280,7 +281,29 @@ export function eloDelta(mine, foe, won) {
   return Math.round(JOUST_ELO.k * ((won ? 1 : 0) - expected));
 }
 
+export const JOUST_VOUCHER_POTIONS = 8;
+
 export const queueLocked = (queue, id) => Array.isArray(queue?.ids) && queue.ids.includes(id);
+
+
+export const JOUST_DAY_BOARD = 'joustDay';
+
+export const joustDayEnd = (day) => (day + 1) * DAY_MS;
+
+export const tieRound = (day, info) => roundAt(joustDayEnd(day), info) + 1;
+
+export async function tieKey(randomness, board, day, pid) {
+  return bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${randomness}:${board}:${day}:${pid}`))));
+}
+
+export const joustDayPrizeOf = (place) => (Number.isInteger(place) && place >= 1 ? JOUST_DAILY.prizes[place - 1] || 0 : 0);
+
+export function joustDailyOf(d, now) {
+  const on = !!d && typeof d === 'object' && d.day === joustDay(now);
+  return { fights: on && Number.isSafeInteger(d.fights) ? d.fights : 0, wins: on && Number.isSafeInteger(d.wins) ? d.wins : 0 };
+}
+
+export const joustFightsLeft = (d, now) => Math.max(0, JOUST_DAILY.perDay - joustDailyOf(d, now).fights);
 
 export function mirrorFight(res) {
   return { ...res, won: !res.won, a: res.b, b: res.a, log: res.log.map((x) => ({ ...x, side: x.side === 'a' ? 'b' : 'a' })) };
