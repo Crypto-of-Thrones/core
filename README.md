@@ -565,13 +565,10 @@ first (see [SECURITY.md](SECURITY.md)).
 
 ## Security reviews
 
-- **CertiK smart contract audit** (preliminary report, December 2026), in progress. The findings
-  and their fixes are listed in
-  [docs/security/certik-preliminary.md](docs/security/certik-preliminary.md) and in
-  [CHANGELOG.md](CHANGELOG.md). Program fixes take effect on mainnet
-  only after a program upgrade signed through the multisig, so check the deployed program hash
-  above before relying on one. Project page:
-  [skynet.certik.com/projects/crypto-of-thrones](https://skynet.certik.com/projects/crypto-of-thrones).
+- **CertiK smart contract audit**, in progress. The final report will be shared as CertiK's rules
+  allow; see [docs/security/certik-preliminary.md](docs/security/certik-preliminary.md). A program
+  change takes effect on mainnet only after an upgrade signed through the multisig, so check the
+  deployed program hash above before relying on one.
 
 ## Contributing and security
 
