@@ -20,12 +20,16 @@ export function notePagePromo(sale, serverNow) {
 }
 
 let offerRead = null;
+let offerAcct = null;
 
-export function noteSquireOffer(offer) {
+export function noteSquireOffer(offer, acct = null) {
+  offerAcct = acct;
   offerRead = offer && Number.isFinite(offer.price) && offer.price > 0 && typeof offer.from === 'string' ? { price: offer.price, from: offer.from } : null;
 }
 
 export const squireOfferFrom = () => offerRead?.from || null;
+
+export const squireOfferRead = (acct) => (acct && offerAcct === acct ? squireOfferFrom() : undefined);
 
 export const squireOfferPrice = (price, from) => (offerRead && offerRead.from === from && offerRead.price < price ? offerRead.price : price);
 

@@ -153,7 +153,10 @@ below applies; each of them prints its own `NOT VERIFIED` line and exits with co
 - **A collective prize record not read** (with `--mainnet`). A Lottery, World Boss or Vigil prize
   whose public record was not read (no `--context`) or not served has no replayed outcome: the run
   prints a `NOT VERIFIED: K prizes with the public record not read` line (`recordSkip` in
-  `--json`). Pass `--context` to read those records.
+  `--json`). Pass `--context` to read those records. The World Boss record is served to the public
+  with public ids in place of the account ids its seal covers, so a run with `--context` checks the
+  event's seeds but cannot replay the prize: it says so on its own `NOT VERIFIED` line, and the
+  account replays the prize in its Statement.
 - **A hidden entry** (with `--mainnet`). A `HIDDEN` row is taken with the hash it is served with,
   because its masked or withheld data cannot be hashed again, so nothing served for it is bound:
   not its data, not its value change, not even its kind. Which hidden entries count depends on
@@ -195,14 +198,19 @@ transaction landed: its `blockTime` must be no later than the anchoring window (
 epoch's close plus 2 hours) plus a 10 minute slack. A later anchor reads `bad` (an hour rebuilt
 long after it closed must not pass), and a transaction with no `blockTime` reads `fail` (read it
 again through another RPC). Memo anchors and older epochs are not held to this rule: the launch
-backfill anchored epochs up to 498734 late.
+backfill anchored epochs up to 498734 late. Two later mainnet anchors, epochs 498959 and 499273,
+landed past the deadline after an operational delay. `KNOWN_LATE_ANCHORS` in
+`web/js/ledgerverify.js` lists their exact records: they read `UNCHECKED` and `NOT VERIFIED`
+(exit 3), never `ok`.
 
 Read the `replayed X of N draw entries (Y signature only, Z other rules)` line that every run prints
 before its verdict (`replay` in `--json`, with `replayed`, `total`, `signatureOnly` and
 `otherRules`). N counts ledger entries that carry a draw, so a paid act and its reveal are 2
 entries. Exit code 0 only says that every check that ran passed: a run that replayed 1 of
 50 draw entries also exits 0. Only the X replayed entries had their outcome recomputed; the others were
-checked by their drand signature or left for the release of their rules.
+checked by their drand signature or left for the release of their rules. A `SIG` entry whose row
+says `rule=ok` counts once, as replayed: its outcome was recomputed, but the ledger cannot prove a
+part of it (its row says which), so the run stays `NOT FINAL`.
 
 ### What a run proves
 
@@ -221,7 +229,12 @@ read it on chain (a run that read no anchor exits 3, `NOT VERIFIED`). It reports
 `(no rule)`, and the run ends `PASS, NOT FINAL` with the `norule` reason. Many accounts therefore
 do not reach a final `PASS` today. That is the honest state of the verifier, not a regression: an
 entry is called fully proven only when a rule re-ran it, and each new rule turns its kind's rows
-into `PASS` without any change to the ledger.
+into `PASS` without any change to the ledger. An entry with no draw that a rule could check only in
+part (its row says which part is not provable) counts under `norule` too, never as a draw. When
+`SIG` entries, with a rule or without one, credit tokens that this run could not fully prove, the
+`credits` reason says how many do, the total and the largest one. The amount is what each entry adds
+to a balance: what it takes from another balance is not deducted, so a move between two balances of
+the account counts in full.
 
 To build the on-chain program reproducibly (needs Docker and Rust):
 
@@ -418,13 +431,13 @@ sources keeps the line and column it had in the tree the program was deployed fr
 comments were removed), so the file and line locations compiled into the binary are the same.
 
 The program embeds a `security.txt` (`programs/cot_core/src/lib.rs`, read it with
-`query-security-txt`). Its `source_release` is the tag of this release in this repository. Its
+`query-security-txt`). Its `source_release` is the tag of the release in this repository that holds the deployed program source. Its
 `source_revision` is the commit of the game's own repository that holds the program source the
 deployed binary was built from.
 That history is not public, so the binding between this repository and the deployed program is
 the reproduced hash above, not the commit id: the `source_revision` of the deployed program is a
 commit of the game's repository, not of this one, and looking it up here finds nothing. The field changes only with a program upgrade,
-signed through the multisig. The `auditors` field says that no external audit has been completed yet.
+signed through the multisig. The `auditors` field names the external auditor and the state of the audit when the deployed binary was built.
 
 ## Verification pipeline
 
@@ -508,7 +521,10 @@ anchor anything.
 
 **Out of scope by design** (section 3 of the bug bounty policy). The game server or its operator
 writing false records and anchoring them: a verifier cannot tell a dishonest signer from an honest
-one. The backdate window of up to 3 h 25 min described in the Audit FAQ is one example.
+one. The backdate window of up to 3 h 25 min described in the Audit FAQ is one example. Another is a
+second leaf of the same account in one hour: a proof shows only its own leaf, so two readers served
+two histories cannot tell from one run each. A saved receipt (`--known`) that the other history
+does not hold exposes it.
 
 **Still in scope on the server side.** A player action that makes the honest server write a record
 it should not is a game bug, covered by the game server part of the policy.

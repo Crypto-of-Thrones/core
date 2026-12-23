@@ -729,4 +729,37 @@ await test('VERIFIER-COUNT-CAP: a dropRolls wave index of 1e9 fails at once, der
   assert.notEqual(small.why?.startsWith('draw count'), true);
 });
 
+await test('fail-before: ESC, OSC and C1 controls and line breaks of the input are escaped in the text output, --json unchanged', async () => {
+  const h = hours();
+  const evil = '\x1b]0;pwn\x07\x1b[2K\rOK: hunt math replayed\x9b31m\x7f';
+  const input = { ...refsOf(h.one, replayHour(h.one), 5), earned: evil, war: '1\nOK: hunt math replayed.', chest: '\x9d8;;x\x9c' };
+  const t = await cli(input);
+  assert.equal(t.code, 1, t.text);
+  assert.doesNotMatch(t.text, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  assert.doesNotMatch(t.text, /^OK/m, 'a line break in a value starts no line of its own');
+  assert.match(t.text, /earned \\x1b\]0;pwn\\x07\\x1b\[2K\\x0dOK: hunt math replayed\\x9b31m\\x7f milli, war 1\\x0aOK: hunt math replayed\., chest \\x9d8;;x\\x9c,/);
+  const j = await cli(input, ['--json']);
+  assert.equal(j.code, t.code);
+  assert.equal(j.text, JSON.stringify(await replayInput(input), null, 2));
+  assert.equal(JSON.parse(j.text).earned, evil);
+  const marks = [0x61c, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069];
+  const near = String.fromCharCode(0xff, 0x61b, 0x61d, 0x200d, 0x2010, 0x2027, 0x202f, 0x2065, 0x206a);
+  const m = await cli({ ...input, earned: String.fromCharCode(...marks) + near });
+  assert.equal(m.code, 1, m.text);
+  assert.ok(m.text.includes(`earned ${marks.map((x) => `\\u{${x.toString(16).padStart(4, '0')}}`).join('')}${near} milli`), m.text);
+  const { spawnSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cot-replay-hunt-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'hour.json'), evil);
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./replay-hunt.mjs', import.meta.url)), path.join(dir, 'hour.json')], { encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /^error: .*\\x1b/);
+    assert.doesNotMatch(r.stderr, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 console.log(`${n} replay-hunt tests passed`);

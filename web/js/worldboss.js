@@ -726,7 +726,9 @@ export const scaledHp = (w, lords) => Math.max(1, Math.round((bossHp(w) / WORLD_
 
 export const openHp = (w) => (regSteps(w) ? scaledHp(w, hpLordsOf(w)) : bossHp(w));
 
-export function splitPrize(pool, rows) {
+export const WB_FLOOR_CUT_FROM = Date.UTC(2026, 11, 25);
+
+export function splitPrize(pool, rows, cut = null) {
   const out = new Map();
   const field = rows.filter((r) => r.dmg > 0).sort((a, b) => b.dmg - a.dmg);
   if (!field.length || pool <= 0) return out;
@@ -737,7 +739,7 @@ export function splitPrize(pool, rows) {
   let left = pool - whole.reduce((t, v) => t + v, 0);
   const order = exact.map((v, i) => [v - whole[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
   for (const [, i] of order) { if (left <= 0) break; whole[i]++; left--; }
-  field.forEach((r, i) => out.set(r.name, whole[i]));
+  field.forEach((r, i) => out.set(r.name, cut?.has(r.name) ? Math.floor(((pool - floor) * r.dmg) / total) : whole[i]));
   return out;
 }
 
@@ -795,11 +797,11 @@ export function looksOf(ranking, bossId) {
   return ranking.map((r, i) => [...(i < WORLD_BOSS.podium ? [ids.frame, ids.title] : []), ...(i < emblems ? [ids.emblem] : [])]);
 }
 
-export function fightResult(w, f, fund = null) {
+export function fightResult(w, f, fund = null, floorCut = null) {
   const pot = eventPot(w, f, fund);
   const rows = [...f.lords.values()].filter((l) => l.dmg > 0).sort((a, b) => b.dmg - a.dmg);
   const winners = prizeRows(w, rows);
-  const prizes = splitPrize(pot.total, winners);
+  const prizes = splitPrize(pot.total, winners, floorCut?.length ? new Set(floorCut) : null);
   const killed = f.killStep != null;
   const killOnly = fight3(w);
   const boxes = boxesOf(winners, killed, f.last, killOnly);

@@ -416,7 +416,7 @@ function legsWhy(refs) {
       || !(leg.from >= CASTLE2_FROM) || (leg.castle2Bonus !== CASTLES[leg.castle2].bonus && leg.castle2Bonus !== RECORDED_CASTLE_BONUS[leg.castle2]))) return 'castle2';
     if (leg.farmDays !== undefined && !farmDaysKnown(leg.farmDays)) return 'farmDays';
     if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
-    if (leg.farmDays !== undefined && Object.keys(FARM_DAYS_NEXT).every((r) => leg.farmDays[r] === FARM_DAYS_NEXT[r]) && !(leg.from >= FARM_DAYS_FROM)) return 'farmDays';
+    if (Object.keys(FARM_DAYS_NEXT).every((r) => leg.farmDays?.[r] === FARM_DAYS_NEXT[r]) !== (leg.from >= FARM_DAYS_FROM)) return 'farmDays';
     if (leg.hunger === true && leg.hungerHunt !== true && !(leg.from < HUNGER_HUNT_FROM)) return 'hunger';
     if (leg.hungerSlow !== undefined && (leg.hungerSlow !== true || leg.hunger !== true || !hungerSlowAt(leg.from))) return 'hungerSlow';
     if (leg.squireFeed !== undefined && (!Number.isSafeInteger(leg.squireFeed) || leg.squireFeed <= 0 || leg.live !== false || leg.squire !== true || leg.hungerSlow !== true || !squireFeedAt(leg.from))) return 'squireFeed';

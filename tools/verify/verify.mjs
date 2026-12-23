@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor, priceAnchorCheck, acctOf, PRICE_ANCHOR_WINDOW_MS, PRICE_ANCHOR_SLACK_MS } from '../../web/js/ledgerverify.js';
+import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor, priceAnchorCheck, acctOf, PRICE_ANCHOR_WINDOW_MS, PRICE_ANCHOR_SLACK_MS, PUBLIC_IDS_WHY } from '../../web/js/ledgerverify.js';
 import { solTxReader, solWalletOf } from '../../web/js/chainevents.js';
 import { SERVER_URL, MAINNET, COT_PROGRAM_ID } from '../../web/js/buildprofile.js';
 import * as PROFILE from '../../web/js/buildprofile.js';
@@ -15,6 +15,8 @@ const canonicalJson = (v) => (Array.isArray(v) ? `[${v.map(canonicalJson).join('
     : JSON.stringify(v ?? null));
 
 export { checkAnchor };
+
+export const safeText = (s) => String(s).replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, (c) => (c > '\xff' ? `\\u{${c.charCodeAt(0).toString(16).padStart(4, '0')}}` : `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
 
 const DAY_MS = 86400e3;
 const ACCT_RE = /^[0-9a-f]{40}$/;
@@ -170,9 +172,14 @@ export function notFinalReasons(rows) {
   if (rules.length) reasons.push({ code: 'rules', count: rules.length, commits: [...new Set(rules.map((x) => x.rules))] });
   const known = rows.filter((x) => x.label === 'UNCHECKED' && x.knownLate).length;
   if (n('PEND') + n('UNCHECKED')) reasons.push({ code: 'anchors', count: n('PEND') + n('UNCHECKED'), pending: n('PEND'), unchecked: n('UNCHECKED') - known, ...(known ? { known } : {}) });
-  const norule = rows.filter((x) => x.label === 'SIG' && x.why === 'no rule').length;
+  const norule = rows.filter(noRuleRow).length;
   if (n('SIG') - norule) reasons.push({ code: 'sig', count: n('SIG') - norule });
   if (norule) reasons.push({ code: 'norule', count: norule });
+  const paid = rows.filter((x) => x.label === 'SIG' && x.credit > 0);
+  if (paid.length) {
+    const top = paid.reduce((a, b) => (b.credit > a.credit ? b : a));
+    reasons.push({ code: 'credits', count: paid.length, milli: paid.reduce((t, x) => t + x.credit, 0), top: { seq: top.seq, kind: top.kind, milli: top.credit } });
+  }
   if (n('HIDDEN')) reasons.push({ code: 'hidden', count: n('HIDDEN') });
   const pin = rows.filter((x) => x.label === 'WAIT' && x.why === 'bridgePin').length;
   if (n('WAIT') - pin) reasons.push({ code: 'wait', count: n('WAIT') - pin });
@@ -182,12 +189,19 @@ export function notFinalReasons(rows) {
   return reasons;
 }
 
+function creditOf(e) {
+  let d = e?.data;
+  try { d = typeof d === 'string' ? JSON.parse(d) : d; } catch { return 0; }
+  return ['bot', 'chest', 'war', 'warBal', 'sales'].reduce((t, k) => t + Math.max(0, Number(d?.delta?.[k]) || 0), 0);
+}
+
 function reasonText(x) {
+  if (x.code === 'credits') return `${x.count} of the signature-only ${x.count === 1 ? 'entries credits' : 'entries credit'} ${x.milli / 1000} tokens that this run could not fully prove (the largest: seq ${x.top.seq}, ${x.top.kind}, ${x.top.milli / 1000} tokens)`;
   if (x.code === 'rules') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} recorded under other rules (${x.commits.join(', ')}), rule replay not run: re-check them with the core release of those rules or --rules-ref any`;
-  if (x.code === 'sig') return `${x.count} ${x.count === 1 ? 'draw' : 'draws'} checked by drand signature only: no rule replayed the outcome (a kind without a replay rule, or its public record not readable here)`;
-  if (x.code === 'norule') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} with no rule to re-run (no draw, fixed table or price): covered only by the hash chain, and by the anchor when this run read it on chain`;
+  if (x.code === 'sig') return `${x.count} ${x.count === 1 ? 'draw' : 'draws'} checked by drand signature only, or replayed with a part the ledger cannot prove (its row says which)`;
+  if (x.code === 'norule') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} with no draw and no rule that re-runs the whole entry: covered by the hash chain, by the anchor when this run read it on chain, and by the part of a rule that could run`;
   if (x.code === 'hidden') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} hidden by the public view (wallets shortened or data withheld), not verified here: the account verifies them in full in its Statement`;
-  if (x.code === 'anchors') return `${x.count} ${x.count === 1 ? 'anchor' : 'anchors'} not final (${x.pending} pending, ${x.unchecked} not read on chain${x.known ? `, ${x.known} anchored late after a recorded outage` : ''})`;
+  if (x.code === 'anchors') return `${x.count} ${x.count === 1 ? 'anchor' : 'anchors'} not final (${x.pending} pending, ${x.unchecked} not read on chain${x.known ? `, ${x.known} anchored late after a recorded operational delay` : ''})`;
   if (x.code === 'claim') return `${x.count} ${x.count === 1 ? 'withdrawal' : 'withdrawals'} with no on-chain claim found yet`;
   if (x.code === 'bridgePin') return `${x.count} bridge ${x.count === 1 ? 'withdrawal' : 'withdrawals'} with a matching payout whose source account was not pinned: only a run pinned by the team (--bridge-from) closes ${x.count === 1 ? 'it' : 'them'}`;
   if (x.code === 'known') return x.why;
@@ -255,7 +269,9 @@ export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null
       || (r.merkle?.status === 'unbound' ? 'merkle unbound: a redacted entry lies between this entry and its leaf head, so the leaf does not prove this entry' : undefined)
       || (r.rules ? rulesHint(r.rules) : undefined);
     const row = { seq: e.seq, kind: e.kind, status: r.status, why, epoch: r.merkle?.epoch, steps: r.steps, ...(r.rules ? { rules: r.rules } : {}), ...(r.status === 'wait' && r.round !== undefined ? { round: r.round } : {}), ...(r.anchor?.knownLate ? { knownLate: true } : {}), ...(proofDown.has(e.seq) ? { proofDown: proofDown.get(e.seq) } : {}) };
-    rows.push({ ...row, label: rowLabel(row) });
+    const credit = r.status === 'sig' ? creditOf(e) : 0;
+    const noDraw = r.status === 'sig' && r.round === undefined && e.kind !== 'duel';
+    rows.push({ ...row, ...(credit ? { credit } : {}), ...(noDraw ? { noDraw } : {}), label: rowLabel(row) });
   }
   const counts = {};
   for (const x of rows) counts[x.label] = (counts[x.label] || 0) + 1;
@@ -355,8 +371,11 @@ export function recordReader(o, fetchFn) {
 export function recordSkipLine(o, rows) {
   if (!o.mainnet) return null;
   const k = rows.filter((x) => x.why === 'record not read' || x.why === 'record not available').length;
-  if (!k) return null;
-  return `NOT VERIFIED: ${k} ${k === 1 ? 'prize' : 'prizes'} with the public record not read, so the outcome was not replayed, and --mainnet requires it (pass --context; exit code 3)`;
+  const ids = rows.filter((x) => x.why === PUBLIC_IDS_WHY).length;
+  return [
+    ...(k ? [`NOT VERIFIED: ${k} ${k === 1 ? 'prize' : 'prizes'} with the public record not read, so the outcome was not replayed, and --mainnet requires it (pass --context; exit code 3)`] : []),
+    ...(ids ? [`NOT VERIFIED: ${ids} World Boss ${ids === 1 ? 'prize' : 'prizes'} whose event record is served with public ids in place of the account ids its seal covers, so the outcome was not replayed, and --mainnet requires it (the account replays it in its Statement; exit code 3)`] : []),
+  ].join('\n') || null;
 }
 
 export function report(o, entries, v) {
@@ -374,7 +393,7 @@ export function report(o, entries, v) {
   lines.push(`${v.ok ? (v.final ? 'PASS' : `PASS, NOT FINAL (${why || 'not every entry passed'})`) : 'FAIL'}: ${tally}`);
   const w = hiddenWarning(v.rows);
   if (w) lines.push(w);
-  return lines.join('\n');
+  return lines.map(safeText).join('\n');
 }
 
 export function hiddenWarning(rows) {
@@ -383,7 +402,7 @@ export function hiddenWarning(rows) {
   return `WARNING: ${k} hidden ${k === 1 ? 'entry was' : 'entries were'} NOT verified: their data is withheld or masked by the public view, so a dishonest server could have hidden a draw or a payment there (a drand proof they show was still checked). Only the account's own Statement verifies them in full.`;
 }
 
-const noRuleRow = (x) => x.label === 'SIG' && x.why === 'no rule';
+const noRuleRow = (x) => x.label === 'SIG' && (x.why === 'no rule' || x.noDraw === true);
 
 const replayedRow = (x) => x.steps?.rule === 'ok' && ((x.steps.beacon && x.steps.beacon !== 'skip') || x.kind === 'duel');
 
@@ -424,7 +443,7 @@ export function noReplayLine(rows) {
 
 export function replayTally(rows) {
   const replayed = rows.filter(replayedRow).length;
-  const signatureOnly = rows.filter((x) => x.label === 'SIG' && !noRuleRow(x)).length;
+  const signatureOnly = rows.filter((x) => x.label === 'SIG' && !noRuleRow(x) && !replayedRow(x)).length;
   const otherRules = rows.filter((x) => x.label === 'RULES').length;
   const waiting = rows.filter(waitingDrawRow).length;
   return { replayed, total: replayed + signatureOnly + otherRules + waiting, signatureOnly, otherRules, ...(waiting ? { waiting } : {}) };
@@ -437,7 +456,7 @@ export function anchorSkipLine(o, rows) {
   if (down) return `NOT VERIFIED: ${down} of ${n} had no proof read because the server was busy (HTTP 5xx or 429 on the proof route), so ${down === 1 ? 'its anchor was' : 'their anchors were'} not read on chain: run again in a few minutes (exit code 3)`;
   if (k) return `NOT VERIFIED: ${k} of ${n} had no anchor read on chain, so nothing ties them to a root the game anchored, and every anchor is required (pass --acct and --rpc, with a proof route that serves the whole leaf; exit code 3)`;
   const pinned = rows.filter((x) => x.knownLate).length;
-  if (pinned) return `NOT VERIFIED: ${pinned} of ${n} ${pinned === 1 ? 'is' : 'are'} in an hour anchored late after a recorded outage (a known late anchor), so the hour's root cannot be proven independently (exit code 3)`;
+  if (pinned) return `NOT VERIFIED: ${pinned} of ${n} ${pinned === 1 ? 'is' : 'are'} in an hour anchored late after a recorded operational delay (a known late anchor), so the hour's root cannot be proven independently (exit code 3)`;
   const pending = rows.filter((x) => x.steps?.anchor === 'pending').length;
   if (o?.mainnet && pending && !officialSource(o)) return `NOT VERIFIED: ${pending} of ${n} ${pending === 1 ? 'is' : 'are'} not anchored yet and the ledger was not read from the official game API (${OFFICIAL_MAINNET_BASE}; ${o.file ? 'a --file run' : `--base ${o.base}`}), so nothing ties ${pending === 1 ? 'it' : 'them'} to a root the game anchored: run again after the hour is anchored (exit code 3)`;
   if (rows.length && !rows.some((x) => x.steps?.anchor === 'ok')) return `NOT VERIFIED: none of the ${n} has its anchor on chain yet (every one is still pending inside its anchoring window), so nothing was authenticated: run again once the hour is anchored (exit code 3)`;
@@ -535,11 +554,12 @@ export function tailCutLine(o, entries, head) {
 }
 
 export async function main(argv, deps = {}) {
-  const out = deps.out || ((s) => console.log(s));
+  const outJson = deps.out || ((s) => console.log(s));
+  const out = (...lines) => outJson(lines.map(safeText).join('\n'));
   const fetchFn = deps.fetchFn || ((...a) => globalThis.fetch(...a));
   const o = parseArgs(argv);
   if (o.error) {
-    out(`error: ${o.error}\nusage: node tools/verify/verify.mjs <pid> [--acct ACCT] [--base URL] [--rpc URL] [--anchor-key PUBKEY] [--mainnet] [--program ID] [--known SEQ:HASH] [--from YYYY-MM-DD] [--days N] [--file entries.json] [--context] [--descent-log log.json] [--bridge-from TOKEN_ACCOUNT] [--json]\n  every anchor must be read on chain: a pass that skipped any anchor (no --acct or no --rpc), or read none, exits 3, NOT VERIFIED\n  --mainnet also exits 3 on a hidden entry that moves value, and on any hidden entry when the ledger is not read from ${OFFICIAL_MAINNET_BASE} (a --file, or another --base: its masked kind and value are not bound)\n  a ledger not read from ${OFFICIAL_MAINNET_BASE} is final only when held to its official head: without --mainnet another --base is never final; with --mainnet another --base whose entries end before the official head exits 3, NOT VERIFIED\n  --context reads the public Lottery, World Boss and Vigil records the prizes replay from (required by --mainnet)`);
+    out(`error: ${o.error}`, ...`usage: node tools/verify/verify.mjs <pid> [--acct ACCT] [--base URL] [--rpc URL] [--anchor-key PUBKEY] [--mainnet] [--program ID] [--known SEQ:HASH] [--from YYYY-MM-DD] [--days N] [--file entries.json] [--context] [--descent-log log.json] [--bridge-from TOKEN_ACCOUNT] [--json]\n  every anchor must be read on chain: a pass that skipped any anchor (no --acct or no --rpc), or read none, exits 3, NOT VERIFIED\n  --mainnet also exits 3 on a hidden entry that moves value, and on any hidden entry when the ledger is not read from ${OFFICIAL_MAINNET_BASE} (a --file, or another --base: its masked kind and value are not bound)\n  a ledger not read from ${OFFICIAL_MAINNET_BASE} is final only when held to its official head: without --mainnet another --base is never final; with --mainnet another --base whose entries end before the official head exits 3, NOT VERIFIED\n  --context reads the public Lottery, World Boss and Vigil records the prizes replay from (required by --mainnet)`.split('\n'));
     return 2;
   }
   const now = deps.now ?? Date.now();
@@ -566,10 +586,10 @@ export async function main(argv, deps = {}) {
   if (o.descentLog) {
     try { descentLog = checkDescentLog(fs.readFileSync(o.descentLog, 'utf8'), entries); } catch (err) { descentLog = { ok: false, why: `could not read ${o.descentLog}: ${err.message}` }; }
   }
-  out(o.json ? JSON.stringify({ pid: o.pid, ok: v.ok, final: v.final, reasons: v.reasons, ...(warning ? { warning } : {}), ...(noReplay ? { noReplay } : {}), ...(anchorSkip ? { anchorSkip } : {}), ...(recordSkip ? { recordSkip } : {}), ...(hiddenValue ? { hiddenValue } : {}), ...(tailCut ? { tailCut } : {}), ...(descentLog ? { descentLog } : {}), replay: replayTally(v.rows), chain: v.chain, history: v.history, counts: v.counts, inert: v.inert, entries: v.rows }, null, 2)
-    : `${report(o, entries, v)}${noReplay ? `\n${noReplay}` : ''}${anchorSkip ? `\n${anchorSkip}` : ''}${recordSkip ? `\n${recordSkip}` : ''}${hiddenValue ? `\n${hiddenValue}` : ''}${tailCut ? `\n${tailCut}` : ''}${descentLog ? `\n${descentLogLine(descentLog)}` : ''}`);
+  if (o.json) outJson(JSON.stringify({ pid: o.pid, ok: v.ok, final: v.final, reasons: v.reasons, ...(warning ? { warning } : {}), ...(noReplay ? { noReplay } : {}), ...(anchorSkip ? { anchorSkip } : {}), ...(recordSkip ? { recordSkip } : {}), ...(hiddenValue ? { hiddenValue } : {}), ...(tailCut ? { tailCut } : {}), ...(descentLog ? { descentLog } : {}), replay: replayTally(v.rows), chain: v.chain, history: v.history, counts: v.counts, inert: v.inert, entries: v.rows }, null, 2));
+  else out(...report(o, entries, v).split('\n'), ...[noReplay, anchorSkip, ...(recordSkip || '').split('\n'), hiddenValue, tailCut, descentLog && descentLogLine(descentLog)].filter(Boolean));
   if (descentLog?.ok === false) return 1;
   return v.ok ? (noReplay || anchorSkip || recordSkip || hiddenValue || tailCut || descentLog?.ok === null ? 3 : 0) : 1;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) process.exitCode = await main(process.argv.slice(2));
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) process.exitCode = await main(process.argv.slice(2)).catch((err) => { console.error(safeText(`error: ${err?.message ?? err}`)); return 1; });

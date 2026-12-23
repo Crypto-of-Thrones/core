@@ -6,6 +6,16 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.21] - 2026-12-22
+
+### Changed
+
+- **Verifier**: changed `web/js/chainevents.js`, `web/js/claimref.js`, `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/replay-hunt-test.mjs`, `tools/replay-hunt.mjs`, `tools/verify/verify.mjs`.
+- **Guard**: changed `tools/guard/guard.config.json`.
+- **Rules**: changed `web/js/data.js`, `web/js/fusion.js`, `web/js/huntengine.js`, `web/js/joust.js`, `web/js/pagepromo.js`, `web/js/worldboss.js`.
+- **Repository**: changed `README.md`.
+
 ## [0.1.20] - 2026-12-22
 
 ### Changed

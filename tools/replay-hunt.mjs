@@ -87,10 +87,13 @@ export async function replayInput(x, o = {}) {
   return out;
 }
 
+export const safeText = (s) => String(s).replace(/[\x00-\x08\x0a-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, (c) => (c > '\xff' ? `\\u{${c.charCodeAt(0).toString(16).padStart(4, '0')}}` : `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
+
 export const NOT_AUTH = 'This does NOT authenticate the ledger (signatures, anchors, hash chain): run tools/verify/verify.mjs (with --mainnet) for that.';
 
 export async function main(argv, deps = {}) {
   const log = deps.out || ((s) => console.log(s));
+  const say = (s) => log(safeText(s));
   const file = argv.find((a) => !a.startsWith('--'));
   if (!file) {
     console.error('usage: node tools/replay-hunt.mjs <input.json> [--mainnet] [--json]');
@@ -101,14 +104,14 @@ export async function main(argv, deps = {}) {
   if (argv.includes('--json')) log(JSON.stringify(out, null, 2));
   else {
     const iso = (t) => (Number.isFinite(t) && Number.isFinite(new Date(t).getTime()) ? new Date(t).toISOString() : 'unknown');
-    log(`hour ${iso(out.from)} to ${iso(out.to)}, ${out.legs || 0} leg(s)`);
-    log(`checks: ${Object.entries(out.checks).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-    if (out.replay) log(`replay: gross ${out.replay.gross} (recorded ${out.gross}), kills ${Math.round(out.replay.kills)}, field ${Math.round(out.replay.fieldSec)} s`);
-    log(`payout: earned ${out.earned} milli, war ${out.war}, chest ${out.chest}, spread ${out.mult}`);
-    if (out.inputHash) log(`engine input sha256 ${out.inputHash}`);
-    log(out.ok ? `OK: hunt math replayed. ${NOT_AUTH}` : out.failed ? `FAILED${out.why ? `: ${out.why}` : ''}` : `ENGINE OK (${out.unchecked.join(', ')} not checked): not a full replay (exit code 3)`);
+    say(`hour ${iso(out.from)} to ${iso(out.to)}, ${out.legs || 0} leg(s)`);
+    say(`checks: ${Object.entries(out.checks).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+    if (out.replay) say(`replay: gross ${out.replay.gross} (recorded ${out.gross}), kills ${Math.round(out.replay.kills)}, field ${Math.round(out.replay.fieldSec)} s`);
+    say(`payout: earned ${out.earned} milli, war ${out.war}, chest ${out.chest}, spread ${out.mult}`);
+    if (out.inputHash) say(`engine input sha256 ${out.inputHash}`);
+    say(out.ok ? `OK: hunt math replayed. ${NOT_AUTH}` : out.failed ? `FAILED${out.why ? `: ${out.why}` : ''}` : `ENGINE OK (${out.unchecked.join(', ')} not checked): not a full replay (exit code 3)`);
   }
   return out.ok ? 0 : out.failed ? 1 : 3;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = await main(process.argv.slice(2));
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = await main(process.argv.slice(2)).catch((err) => { console.error(safeText(`error: ${err?.message ?? err}`)); return 1; });

@@ -221,6 +221,12 @@ export const mintDaysLeft = (now = Date.now()) => Math.max(0, Math.ceil((MINT_TI
 export const mintPrice = (price, h) => (isMintTier(h) && price > 0 ? roundCot(price * MINT_TIER.factor) : price);
 export const mintCost = () => cotPrice(SUMMON_COST * MINT_TIER.factor);
 export const summonPrice = (from, war) => (from === 'war' && war !== 'new' ? summonCost() : mintCost());
+export const oldWarNotice = ({ left, fmt, when }, at = Date.now()) => {
+  const vars = { n: fmt(summonPrice('war')), m: fmt(mintCost()), left };
+  return at < MINT_TIER.convertAt
+    ? t('summon.shop.warPriceUntil', { ...vars, ...when(MINT_TIER.convertAt) }, 'Warning: only War balance from before Nov 25 (the Mint 1k launch) pays here: {n} a mint, gives MINT10k, which becomes MINT1k on {utc} ({local} your time). The Shop price of a MINT1k is {m}. Left: {left}')
+    : t('summon.shop.warPriceAfter', vars, 'Warning: only War balance from before Nov 25 (the Mint 1k launch) pays here: {n} a mint, gives MINT1k. The Shop price of a MINT1k is {m}. Left: {left}');
+};
 export const SUMMON_BATCHES = [1, 5, 10, 15];
 
 export const FARM_BASE_DAYS = { common: 90, uncommon: 80, rare: 60, epic: 40, legendary: 30, mythic: 20 };
@@ -970,7 +976,7 @@ export const MARKET = {
     legendary: [800, 800, 800, 800],
     mythic: [1600, 1600, 1600, 1600],
   },
-  gemFloor: { common: 50, rare: 100, epic: 300, legendary: 500, mythic: 3000 },
+  gemFloor: { common: 50, rare: 100, epic: 300, legendary: 500, mythic: 11600 },
   lotFloorShare: 1 / 3,
   horseTrade: true,
   squireFloorPct: 0.8,

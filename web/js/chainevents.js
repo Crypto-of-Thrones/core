@@ -229,7 +229,7 @@ async function rpcCall(o, method, params) {
     }
     if (!res.ok) throw new Error(`rpc ${method}: HTTP ${res.status}`);
     const j = await res.json();
-    if (j?.error) throw new Error(`rpc ${method}: ${j.error.message || 'error'}`);
+    if (j?.error) throw Object.assign(new Error(`rpc ${method}: ${j.error.message || 'error'}`), { code: j.error.code });
     return j?.result ?? null;
   }
 }
@@ -273,7 +273,7 @@ export function solTxReader(o) {
   const idl = o.idl || 'v2';
   const opens = new Map();
   const txEvents = async (sig) => {
-    const tx = await rpcCall(o, 'getTransaction', [sig, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 0 }]);
+    const tx = await rpcCall(o, 'getTransaction', [sig, { encoding: 'json', commitment: 'finalized', maxSupportedTransactionVersion: 1 }]);
     if (!tx) throw new Error('sol transaction not found at finalized');
     if (tx.transaction?.signatures?.[0] !== sig) throw new Error('rpc returned another transaction');
     if (tx.meta?.err) return [];
@@ -302,7 +302,7 @@ export function solTxReader(o) {
     for (const s of sigs.reverse()) {
       if (s?.err || typeof s?.signature !== 'string') continue;
       if (reads++ === OPEN_TXS) break;
-      const ev = opened(await txEvents(s.signature), id);
+      const ev = opened(await txEvents(s.signature).catch((err) => { if (err?.code === -32015) return null; throw err; }), id);
       if (ev) return ev.data.run_ref;
     }
     return null;

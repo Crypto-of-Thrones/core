@@ -303,6 +303,16 @@ export function joustDailyOf(d, now) {
   return { fights: on && Number.isSafeInteger(d.fights) ? d.fights : 0, wins: on && Number.isSafeInteger(d.wins) ? d.wins : 0 };
 }
 
+export function freshDayBoard(rows, me, wins, limit = 10) {
+  const known = Number.isSafeInteger(me?.score) ? me.score : 0;
+  const own = Array.isArray(rows) ? rows.find((x) => x.me) : null;
+  if (!Number.isSafeInteger(wins) || wins <= 0 || wins < known || (own && wins === known) || !Array.isArray(rows)) return { rows: (rows || []).slice(0, limit), me: me || {} };
+  const others = rows.filter((x) => !x.me);
+  const at = others.filter((x) => (x.pts || 0) >= wins).length;
+  const list = [...others.slice(0, at), { ...(own || {}), me: true, pts: wins }, ...others.slice(at)].map((x, i) => ({ ...x, place: i + 1 }));
+  return { rows: list.slice(0, limit), me: { ...me, score: wins, place: at < limit ? at + 1 : me?.place ?? null } };
+}
+
 export const joustFightsLeft = (d, now) => Math.max(0, JOUST_DAILY.perDay - joustDailyOf(d, now).fights);
 
 export function mirrorFight(res) {

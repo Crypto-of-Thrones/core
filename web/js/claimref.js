@@ -14,6 +14,7 @@ const EXIT_RE = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) (success|failed)/;
 const CLAIMED_LEN = 8 + 32 + 24 + 64 + 40;
 const SCAN_MS = 30 * 86400e3;
 const SCAN_PAGES = 5;
+const SKEW_MS = 120e3;
 
 let claimedDisc = null;
 
@@ -132,7 +133,7 @@ async function findPaid(o, wallet, ts, match) {
     if (!Array.isArray(list)) throw new Error('rpc: bad signature list');
     for (const s of list) {
       before = s.signature;
-      if (Number.isSafeInteger(s.blockTime) && s.blockTime * 1000 < ts) return null;
+      if (Number.isSafeInteger(s.blockTime) && s.blockTime * 1000 < ts - SKEW_MS) return null;
       if (s.err || (Number.isSafeInteger(s.blockTime) && s.blockTime * 1000 > ts + SCAN_MS)) continue;
       let tx;
       try { tx = await txOf(o, s.signature); } catch (err) { if (err?.code === TX_VERSION_UNSUPPORTED) continue; throw err; }

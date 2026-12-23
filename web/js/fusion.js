@@ -27,7 +27,7 @@ export function fuseBlock(hero) {
   return '';
 }
 
-export const mixedTiers = (heroes) => heroes.some((x) => isMintTier(x) !== isMintTier(heroes[0]));
+export const mixedTiers = (heroes, now = Date.now()) => heroes.some((x) => isMintTier(x, now) !== isMintTier(heroes[0], now));
 
 export function pickPool(free, picked = []) {
   let lead = picked[0];
