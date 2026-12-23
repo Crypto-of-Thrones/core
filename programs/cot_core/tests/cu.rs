@@ -43,7 +43,7 @@ use solana_transaction::Transaction;
 use cot_core::constants::*;
 use cot_core::instructions::settle::{epoch_hash, SettleEpochArgs};
 use cot_core::state::{ClaimTax, FeeSplit, LedgerHead, SettleAmounts};
-use cot_core::voucher::{build_message, ClaimVoucher};
+use cot_core::voucher::{build_message_v4, ClaimVoucher};
 
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const SYSTEM_PROGRAM: &str = "11111111111111111111111111111111";
@@ -445,7 +445,7 @@ impl Env {
             nonce,
             expiry: self.now() + 300,
         };
-        let msg = build_message(&cot_core::ID, &pk_of(&p.kp), &v);
+        let msg = build_message_v4(&cot_core::ID, &pk_of(&p.kp), &v, MAX_CLAIM_LOTS as u8);
         let mut data = vec![1u8, 0u8];
         for o in [48u16, u16::MAX, 16, u16::MAX, 112, msg.len() as u16, u16::MAX] {
             data.extend_from_slice(&o.to_le_bytes());
@@ -546,10 +546,10 @@ fn compute_units_stay_within_the_default_budget() {
     let c = env.new_player();
     let ckp = c.kp.insecure_clone();
     let first = env.claim_ixs(&c, 500 * ONE, 1);
-    rows.push(env.measure("claim_with_voucher V3 (first claim)", &first, &ckp));
+    rows.push(env.measure("claim_with_voucher V4 (first claim)", &first, &ckp));
     env.warp(86_400);
     let second = env.claim_ixs(&c, 500 * ONE, 2);
-    rows.push(env.measure("claim_with_voucher V3 (second claim, cooldown branch)", &second, &ckp));
+    rows.push(env.measure("claim_with_voucher V4 (second claim, cooldown branch)", &second, &ckp));
 
 
     let settler = env.settler.insecure_clone();
@@ -570,6 +570,28 @@ fn compute_units_stay_within_the_default_budget() {
         &[i],
         &settler,
     ));
+
+
+
+
+    let admin = env.admin.insecure_clone();
+    env.warp((MAX_SETTLE_GAP_EPOCHS as i64 + 1) * LEDGER_EPOCH_SECS);
+    let far = target + 1 + MAX_SETTLE_GAP_EPOCHS;
+    let mut prev_hash = env.last_hash();
+    let mut anchor = |env: &mut Env, name: &str, epoch: u64, prev_hash: [u8; 32]| {
+        let root = [7; 32];
+        let args = cot_core::ReanchorArgs { epoch, root, leaf_count: 1_290, hash: epoch_hash(epoch, &root, 1_290, &prev_hash), prev_hash };
+        let i = ix(
+            cot_core::accounts::ReanchorLedgerHead { admin: pk_of(&admin), config: env.config, ledger_head: env.ledger_head },
+            cot_core::instruction::ReanchorLedgerHead { args },
+        );
+        rows.push(env.measure(name, &[i], &admin));
+    };
+    for e in target + 1..far {
+        prev_hash = epoch_hash(e, &LEDGER_GENESIS, 0, &prev_hash);
+    }
+    anchor(&mut env, "reanchor_ledger_head (forward, gap of 24 epochs)", far, prev_hash);
+    anchor(&mut env, "reanchor_ledger_head (same epoch)", far, prev_hash);
 
 
 

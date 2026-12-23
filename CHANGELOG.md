@@ -6,6 +6,65 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.22] - 2026-12-23
+
+### Changed
+
+- **Verifier**: changed `web/js/chainevents.js`, `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/verify/verify.mjs`.
+- **Program**: changed `programs/cot_core/idl/cot_core.json`, `programs/cot_core/src/constants.rs`, `programs/cot_core/src/errors.rs`, `programs/cot_core/src/events.rs`, `programs/cot_core/src/instructions/admin.rs`, `programs/cot_core/src/instructions/cancel.rs`, `programs/cot_core/src/instructions/claim.rs`, `programs/cot_core/src/instructions/settle.rs`, `programs/cot_core/src/lib.rs`, `programs/cot_core/src/math.rs`, `programs/cot_core/src/state.rs`, `programs/cot_core/src/voucher.rs`, `programs/cot_core/tests/cu.rs`, `programs/cot_core/tests/litesvm_cot_core.rs`.
+- **Rules**: changed `web/js/data.js`, `web/js/fusion.js`, `web/js/marketrules.js`.
+- **Repository**: changed `README.md`.
+
+### Program changes, not deployed yet
+
+The source in `programs/` is newer than the program on mainnet, which is still the v0.1.16 build.
+The changes below take effect only after a program upgrade signed through the multisig.
+
+- `update_config` accepts `epoch_duration_secs` only when it equals the stored value and otherwise
+  fails with `EpochDurationOutOfBounds`. The function that rescaled the usage of a running epoch is
+  removed.
+- `MAX_VOUCHER_TTL_SECS` goes from 86,400 to 900 seconds. `update_config` refuses a larger
+  `voucher_max_ttl_secs`, and `claim_with_voucher` bounds the voucher expiry by the smaller of the
+  two, so a larger value stored earlier has no effect.
+- `cancel_nonce` requires `now > expiry + MAX_VOUCHER_TTL_SECS`. It no longer reads the configured
+  limit, so changing that limit cannot shorten the wait.
+- `set_settle_caps` never reduces the use its window holds. It drains the window with the old caps up
+  to the current time and refuses a cap below what is left (new error `SettleCapBelowWindowUse`,
+  6070), so lowering and raising a cap frees no second window.
+- `reanchor_ledger_head` takes `prev_hash` as its last argument and recomputes the epoch hash
+  (`EpochHashMismatch`). A move forward must chain to the stored head over at most 24 empty epochs
+  (`PrevHashMismatch`, `SettleGapTooLarge`). A repair at the same epoch must keep the predecessor the
+  stored hash commits to (`PrevHashMismatch`). Only a head with no settled epoch has no stored chain
+  to compare with. After two or more bad anchors in a row, or a single one that skips an epoch
+  that had entries, the head can only be repaired by a program upgrade.
+- Claim vouchers are accepted in the V4 format only, for a claim and for `cancel_nonce`. The fee floor
+  always follows the signed lot count. The deployed program accepts V3 and V4.
+- The `LedgerReanchored` event gains `prev_hash` as its last field. The account layouts do not change.
+- `security.txt` names this release and the contact security@cot.gg.
+
+### Verifier changes
+
+- `web/js/chainevents.js` decodes `LedgerReanchored` with and without `prev_hash`.
+- With `--mainnet`, a raid marked as a revenge and dated 2026-12-02 00:00 UTC or later fails, and the
+  legs of a hunt must fill its whole span with no hole.
+- A login dated before the day of the last login fails, as one dated on that day already did.
+- A Vigil prize must name a known boss, and its record must carry the start and the number of its
+  fight id. A Vigil record served with public ids reads `SIG`, not `FAIL`: its seal covers account ids.
+- A hunt paid with an equipment set that has a piece no ledger entry gives reads `SIG`, not `PASS`.
+- `tools/verify/verify.mjs` hashes and parses each entry once per run, prints its progress on stderr
+  and ends a network request with no answer after 60 seconds.
+
+### Documentation
+
+- `README.md` says what the `kind` and `profile` of a payment prove and what they do not, that in-game
+  balances are kept by the server and not by the program, how long a large account takes to verify,
+  and which release reproduces the deployed program.
+
+### Fixed
+
+- External reports, listed with their researchers in the release notes.
+
 ## [0.1.21] - 2026-12-22
 
 ### Changed

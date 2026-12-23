@@ -81,12 +81,12 @@ solana_security_txt::security_txt! {
     project_url: "https://cot.gg",
 
 
-    contacts: "email:hi@cot.gg",
+    contacts: "email:security@cot.gg",
     policy: "https://cot.gg/security",
     preferred_languages: "pt,en",
     source_code: "https://github.com/Crypto-of-Thrones/core",
-    source_release: "v0.1.16",
-    source_revision: "a66503846c142e3d0e140ab2ab5ce9b79bfdfadd",
+    source_release: "v0.1.22",
+    source_revision: "e4b910242f747e2a9250e5282de79f82abdd9d6f",
 
     auditors: "CertiK (audit in progress)"
 }
@@ -171,6 +171,7 @@ pub mod cot_core {
     pub fn settle_epoch(ctx: Context<SettleEpoch>, args: SettleEpochArgs) -> Result<()> {
         settle_epoch_handler(ctx, args)
     }
+
 
 
 

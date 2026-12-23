@@ -136,7 +136,36 @@ async function getJson(fetchFn, url, sleep = sleepMs, { tries } = {}) {
   }
 }
 
-export async function download(o, { fetchFn, now, sleep }) {
+const NET_TIMEOUT_MS = 60_000;
+
+export function limitedFetch(fetchFn, rpc, ms = NET_TIMEOUT_MS) {
+  return (url, init) => {
+    const stop = new AbortController();
+    const who = String(url) === rpc ? 'the --rpc server' : String(url);
+    setTimeout(() => stop.abort(new Error(`${who}: no answer within ${ms / 1000} s (network or server problem; run again)`)), ms).unref();
+    return fetchFn(url, { signal: stop.signal, ...init });
+  };
+}
+
+const PROGRESS_MS = 10_000;
+
+export function progressLine(err, everyMs = PROGRESS_MS) {
+  const start = Date.now();
+  let last = start;
+  let text = '';
+  const tell = () => {
+    if (!text || Date.now() - last < everyMs) return;
+    last = Date.now();
+    err(safeText(`${text} (${Math.round((last - start) / 1000)} s)`));
+  };
+  const timer = setInterval(tell, Math.min(everyMs, 1000));
+  timer.unref();
+  const say = (s) => { text = s; tell(); };
+  say.stop = () => clearInterval(timer);
+  return say;
+}
+
+export async function download(o, { fetchFn, now, sleep, progress = () => {} }) {
   const head = await getJson(fetchFn, `${o.base}/audit/${o.pid}/head`, sleep);
   const top = head?.head?.seq || 0;
   const bySeq = new Map();
@@ -145,6 +174,7 @@ export async function download(o, { fetchFn, now, sleep }) {
   for (let i = 0, t = Math.floor(now / DAY_MS) * DAY_MS; i < o.days && t >= stop; i++, t -= DAY_MS) {
     const day = new Date(t).toISOString().slice(0, 10);
     for (let after = 0, pages = 0; pages < 1000; pages++) {
+      progress(`downloading day ${i + 1} of at most ${o.days} (${day}): ${bySeq.size} entries read${top ? `, the ledger ends at seq ${top}` : ''}`);
       const r = await getJson(fetchFn, `${o.base}/audit/${o.pid}/day/${day}${after ? `?after=${after}` : ''}`, sleep);
       for (const e of r?.entries || []) {
         if (bySeq.has(e.seq) && bySeq.get(e.seq).hash !== e.hash) problem ||= { why: `seq ${e.seq} was served with two different hashes (rewritten)` };
@@ -220,7 +250,7 @@ export function rowLabel(r) {
 }
 
 export { ANCHOR_LATE_SLACK_MS, ANCHOR_LATE_FROM_EPOCH, blockTimeReader, anchorLate } from '../../web/js/ledgerverify.js';
-export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null, now = Date.now(), head = null, problem = null, tailHead, sleep = sleepMs } = {}) {
+export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null, now = Date.now(), head = null, problem = null, tailHead, sleep = sleepMs, progress = () => {}, verifyOne = verifyEntry } = {}) {
   const leafHidden = new Set();
   const sealed = { epochs: new Map(), leaves: [] };
   const conflicts = new Map();
@@ -255,11 +285,13 @@ export async function verifyAccount(o, entries, { fetchFn, info, rulesRef = null
   const solTx = o.rpc ? solTxReader({ rpc: o.rpc, programId: o.program, fetchFn }) : undefined;
   const wallet = solWalletOf({ acct: o.acct || acctOf(entries) });
   const rows = [];
+  progress(`checking the hash chain of ${entries.length} entries`);
   const chain = await verifyChain(entries);
   const tail = tailProblem(entries, tailHead);
   const history = problem || historyProblem(o, entries, head) || (tail?.fail ? { why: tail.fail } : null);
   for (const e of entries) {
-    let r = await verifyEntry(e, entries, { info, merkle, anchor, rulesRef, usdDay, mainnet: !!o.mainnet, duelLog, claimRef, context, solTx, wallet, ...(o.acct ? { acct: o.acct } : {}) }).catch((err) => ({ status: 'fail', why: err.message, steps: {} }));
+    progress(`verifying entry ${rows.length + 1} of ${entries.length}`);
+    let r = await verifyOne(e, entries, { info, merkle, anchor, rulesRef, usdDay, mainnet: !!o.mainnet, duelLog, claimRef, context, solTx, wallet, ...(o.acct ? { acct: o.acct } : {}) }).catch((err) => ({ status: 'fail', why: err.message, steps: {} }));
     if (r.anchor?.status === 'fail' && !FAIL.has(r.status)) r = { ...r, status: 'fail', why: 'anchor' };
     const why = (proofDown.has(e.seq) && !FAIL.has(r.status) ? `merkle: the proof route answered HTTP ${proofDown.get(e.seq)} (server busy), not verified, run again` : undefined)
       || (r.why === 'anchor' || r.steps.anchor === 'pending' || r.steps.anchor === 'unchecked' ? `anchor ${r.anchor?.status}: ${r.anchor?.why}`
@@ -371,10 +403,11 @@ export function recordReader(o, fetchFn) {
 export function recordSkipLine(o, rows) {
   if (!o.mainnet) return null;
   const k = rows.filter((x) => x.why === 'record not read' || x.why === 'record not available').length;
-  const ids = rows.filter((x) => x.why === PUBLIC_IDS_WHY).length;
+  const ids = [['bossPrize', 'World Boss', 'event'], ['vigilPrize', 'Vigil', 'fight']]
+    .map(([kind, name, record]) => ({ name, record, n: rows.filter((x) => x.why === PUBLIC_IDS_WHY && x.kind === kind).length })).filter((x) => x.n);
   return [
     ...(k ? [`NOT VERIFIED: ${k} ${k === 1 ? 'prize' : 'prizes'} with the public record not read, so the outcome was not replayed, and --mainnet requires it (pass --context; exit code 3)`] : []),
-    ...(ids ? [`NOT VERIFIED: ${ids} World Boss ${ids === 1 ? 'prize' : 'prizes'} whose event record is served with public ids in place of the account ids its seal covers, so the outcome was not replayed, and --mainnet requires it (the account replays it in its Statement; exit code 3)`] : []),
+    ...ids.map((x) => `NOT VERIFIED: ${x.n} ${x.name} ${x.n === 1 ? 'prize' : 'prizes'} whose ${x.record} record is served with public ids in place of the account ids its seal covers, so the outcome was not replayed, and --mainnet requires it (the account replays it in its Statement; exit code 3)`),
   ].join('\n') || null;
 }
 
@@ -554,10 +587,19 @@ export function tailCutLine(o, entries, head) {
 }
 
 export async function main(argv, deps = {}) {
+  const progress = progressLine(deps.err || ((s) => console.error(s)), deps.progressMs);
+  try {
+    return await run(argv, deps, progress);
+  } finally {
+    progress.stop();
+  }
+}
+
+async function run(argv, deps, progress) {
   const outJson = deps.out || ((s) => console.log(s));
   const out = (...lines) => outJson(lines.map(safeText).join('\n'));
-  const fetchFn = deps.fetchFn || ((...a) => globalThis.fetch(...a));
   const o = parseArgs(argv);
+  const fetchFn = limitedFetch(deps.fetchFn || ((...a) => globalThis.fetch(...a)), o.rpc, deps.timeoutMs);
   if (o.error) {
     out(`error: ${o.error}`, ...`usage: node tools/verify/verify.mjs <pid> [--acct ACCT] [--base URL] [--rpc URL] [--anchor-key PUBKEY] [--mainnet] [--program ID] [--known SEQ:HASH] [--from YYYY-MM-DD] [--days N] [--file entries.json] [--context] [--descent-log log.json] [--bridge-from TOKEN_ACCOUNT] [--json]\n  every anchor must be read on chain: a pass that skipped any anchor (no --acct or no --rpc), or read none, exits 3, NOT VERIFIED\n  --mainnet also exits 3 on a hidden entry that moves value, and on any hidden entry when the ledger is not read from ${OFFICIAL_MAINNET_BASE} (a --file, or another --base: its masked kind and value are not bound)\n  a ledger not read from ${OFFICIAL_MAINNET_BASE} is final only when held to its official head: without --mainnet another --base is never final; with --mainnet another --base whose entries end before the official head exits 3, NOT VERIFIED\n  --context reads the public Lottery, World Boss and Vigil records the prizes replay from (required by --mainnet)`.split('\n'));
     return 2;
@@ -568,14 +610,14 @@ export async function main(argv, deps = {}) {
   let problem = null;
   try {
     if (o.file) entries = JSON.parse(fs.readFileSync(o.file, 'utf8'));
-    else ({ entries, head, problem } = await download(o, { fetchFn, now }));
+    else ({ entries, head, problem } = await download(o, { fetchFn, now, progress }));
   } catch (err) {
     out(`error: could not read the ledger: ${err.message}`);
     return 2;
   }
   const rulesRef = o.rulesRef ?? (deps.rulesRef !== undefined ? deps.rulesRef : codeRef());
   const tailHead = await tailHeadOf(o, fetchFn);
-  const v = await verifyAccount(o, entries, { fetchFn, info: deps.info, rulesRef, now, head, problem, tailHead, ...(deps.sleep ? { sleep: deps.sleep } : {}) });
+  const v = await verifyAccount(o, entries, { fetchFn, info: deps.info, rulesRef, now, head, problem, tailHead, progress, ...(deps.sleep ? { sleep: deps.sleep } : {}), ...(deps.verifyOne ? { verifyOne: deps.verifyOne } : {}) });
   const warning = hiddenWarning(v.rows);
   const noReplay = v.ok ? noReplayLine(v.rows) : null;
   const anchorSkip = v.ok ? anchorSkipLine(o, v.rows) : null;
@@ -587,7 +629,7 @@ export async function main(argv, deps = {}) {
     try { descentLog = checkDescentLog(fs.readFileSync(o.descentLog, 'utf8'), entries); } catch (err) { descentLog = { ok: false, why: `could not read ${o.descentLog}: ${err.message}` }; }
   }
   if (o.json) outJson(JSON.stringify({ pid: o.pid, ok: v.ok, final: v.final, reasons: v.reasons, ...(warning ? { warning } : {}), ...(noReplay ? { noReplay } : {}), ...(anchorSkip ? { anchorSkip } : {}), ...(recordSkip ? { recordSkip } : {}), ...(hiddenValue ? { hiddenValue } : {}), ...(tailCut ? { tailCut } : {}), ...(descentLog ? { descentLog } : {}), replay: replayTally(v.rows), chain: v.chain, history: v.history, counts: v.counts, inert: v.inert, entries: v.rows }, null, 2));
-  else out(...report(o, entries, v).split('\n'), ...[noReplay, anchorSkip, ...(recordSkip || '').split('\n'), hiddenValue, tailCut, descentLog && descentLogLine(descentLog)].filter(Boolean));
+  else outJson([...report(o, entries, v).split('\n'), ...[noReplay, anchorSkip, ...(recordSkip || '').split('\n'), hiddenValue, tailCut, descentLog && descentLogLine(descentLog)].filter(Boolean)].map(safeText).join('\n'));
   if (descentLog?.ok === false) return 1;
   return v.ok ? (noReplay || anchorSkip || recordSkip || hiddenValue || tailCut || descentLog?.ok === null ? 3 : 0) : 1;
 }

@@ -6,7 +6,7 @@
 
 
 
-use crate::constants::{BPS_DENOMINATOR, CLAIM_FEE_FLOOR_SLACK, FEE_CENT_BASE_UNITS, MAX_CLAIM_LOTS};
+use crate::constants::{BPS_DENOMINATOR, FEE_CENT_BASE_UNITS, MAX_CLAIM_LOTS};
 use crate::errors::CotError;
 use crate::state::FeeSplit;
 use anchor_lang::prelude::*;
@@ -78,7 +78,6 @@ pub fn split_spend(amount: u64, split: &FeeSplit) -> Result<SpendShares> {
 
 
 
-
 pub fn claim_fee_net(gross: u64, fee: u64, floor_bps: u16, max_bps: u16, slack: u64) -> Result<u64> {
     require!(fee <= bps_of(gross, max_bps)?, CotError::ClaimFeeAboveMax);
     let floor_fee = bps_of(gross, floor_bps)?.saturating_sub(slack);
@@ -94,18 +93,10 @@ pub fn claim_fee_net(gross: u64, fee: u64, floor_bps: u16, max_bps: u16, slack: 
 
 
 
-
-
-
-pub fn claim_fee_floor_slack(lots: Option<u8>) -> Result<u64> {
-    match lots {
-        None => Ok(CLAIM_FEE_FLOOR_SLACK),
-        Some(n) => {
-            let n = u64::from(n);
-            require!(n >= 1 && n <= MAX_CLAIM_LOTS, CotError::InvalidLotCount);
-            n.checked_mul(FEE_CENT_BASE_UNITS).ok_or(error!(CotError::MathOverflow))
-        }
-    }
+pub fn claim_fee_floor_slack(lots: u8) -> Result<u64> {
+    let n = u64::from(lots);
+    require!(n >= 1 && n <= MAX_CLAIM_LOTS, CotError::InvalidLotCount);
+    n.checked_mul(FEE_CENT_BASE_UNITS).ok_or(error!(CotError::MathOverflow))
 }
 
 #[cfg(test)]
@@ -173,6 +164,8 @@ mod tests {
     const MAX: u16 = 1_500;
     const ONE: u64 = 1_000_000;
 
+    const EIGHT_CENTS: u64 = MAX_CLAIM_LOTS * FEE_CENT_BASE_UNITS;
+
     fn assert_err(r: Result<u64>, e: CotError) {
         assert_eq!(r.expect_err("expected failure"), anchor_lang::error::Error::from(e));
     }
@@ -183,27 +176,27 @@ mod tests {
 
         let gross = 110_000 * ONE;
         let fee = 10_500 * ONE;
-        assert_eq!(claim_fee_net(gross, fee, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK).unwrap(), 99_500 * ONE);
+        assert_eq!(claim_fee_net(gross, fee, FLOOR, MAX, EIGHT_CENTS).unwrap(), 99_500 * ONE);
     }
 
     #[test]
     fn fee_bounds_are_inclusive() {
         let gross = 100_000 * ONE;
-        assert_eq!(claim_fee_net(gross, 15_000 * ONE, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK).unwrap(), 85_000 * ONE);
-        assert_eq!(claim_fee_net(gross, 3_000 * ONE, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK).unwrap(), 97_000 * ONE);
-        assert_err(claim_fee_net(gross, 15_000 * ONE + 1, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK), CotError::ClaimFeeAboveMax);
+        assert_eq!(claim_fee_net(gross, 15_000 * ONE, FLOOR, MAX, EIGHT_CENTS).unwrap(), 85_000 * ONE);
+        assert_eq!(claim_fee_net(gross, 3_000 * ONE, FLOOR, MAX, EIGHT_CENTS).unwrap(), 97_000 * ONE);
+        assert_err(claim_fee_net(gross, 15_000 * ONE + 1, FLOOR, MAX, EIGHT_CENTS), CotError::ClaimFeeAboveMax);
     }
 
     #[test]
     fn fee_floor_allows_one_cent_per_lot_only() {
         let gross = 100_000 * ONE;
         let floor = 3_000 * ONE;
-        claim_fee_net(gross, floor - CLAIM_FEE_FLOOR_SLACK, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK).unwrap();
+        claim_fee_net(gross, floor - EIGHT_CENTS, FLOOR, MAX, EIGHT_CENTS).unwrap();
         assert_err(
-            claim_fee_net(gross, floor - CLAIM_FEE_FLOOR_SLACK - 1, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK),
+            claim_fee_net(gross, floor - EIGHT_CENTS - 1, FLOOR, MAX, EIGHT_CENTS),
             CotError::ClaimFeeBelowFloor,
         );
-        assert_err(claim_fee_net(gross, 0, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK), CotError::ClaimFeeBelowFloor);
+        assert_err(claim_fee_net(gross, 0, FLOOR, MAX, EIGHT_CENTS), CotError::ClaimFeeBelowFloor);
     }
 
     #[test]
@@ -211,21 +204,19 @@ mod tests {
 
 
         let gross = 8 * 330_000;
-        assert_eq!(claim_fee_net(gross, 0, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK).unwrap(), gross);
+        assert_eq!(claim_fee_net(gross, 0, FLOOR, MAX, EIGHT_CENTS).unwrap(), gross);
     }
 
     #[test]
     fn v4_slack_is_one_cent_per_signed_lot() {
 
-        assert_eq!(claim_fee_floor_slack(Some(1)).unwrap(), FEE_CENT_BASE_UNITS);
-        assert_eq!(claim_fee_floor_slack(Some(3)).unwrap(), 3 * FEE_CENT_BASE_UNITS);
-        assert_eq!(claim_fee_floor_slack(Some(8)).unwrap(), CLAIM_FEE_FLOOR_SLACK);
+        assert_eq!(claim_fee_floor_slack(1).unwrap(), FEE_CENT_BASE_UNITS);
+        assert_eq!(claim_fee_floor_slack(3).unwrap(), 3 * FEE_CENT_BASE_UNITS);
+        assert_eq!(claim_fee_floor_slack(8).unwrap(), EIGHT_CENTS);
 
-        assert_eq!(claim_fee_floor_slack(None).unwrap(), CLAIM_FEE_FLOOR_SLACK);
-
-        assert_err(claim_fee_floor_slack(Some(0)), CotError::InvalidLotCount);
-        assert_err(claim_fee_floor_slack(Some(9)), CotError::InvalidLotCount);
-        assert_err(claim_fee_floor_slack(Some(u8::MAX)), CotError::InvalidLotCount);
+        assert_err(claim_fee_floor_slack(0), CotError::InvalidLotCount);
+        assert_err(claim_fee_floor_slack(9), CotError::InvalidLotCount);
+        assert_err(claim_fee_floor_slack(u8::MAX), CotError::InvalidLotCount);
     }
 
     #[test]
@@ -233,12 +224,12 @@ mod tests {
 
 
         let gross = 2 * 330_000;
-        let two = claim_fee_floor_slack(Some(2)).unwrap();
+        let two = claim_fee_floor_slack(2).unwrap();
         assert_eq!(claim_fee_net(gross, 0, FLOOR, MAX, two).unwrap(), gross);
 
         let gross = 100_000 * ONE;
         let floor = 3_000 * ONE;
-        let one = claim_fee_floor_slack(Some(1)).unwrap();
+        let one = claim_fee_floor_slack(1).unwrap();
         claim_fee_net(gross, floor - FEE_CENT_BASE_UNITS, FLOOR, MAX, one).unwrap();
         assert_err(
             claim_fee_net(gross, floor - FEE_CENT_BASE_UNITS - 1, FLOOR, MAX, one),
@@ -246,28 +237,28 @@ mod tests {
         );
 
         let gross = 8 * 330_000;
-        let eight = claim_fee_floor_slack(Some(8)).unwrap();
+        let eight = claim_fee_floor_slack(8).unwrap();
         assert_eq!(claim_fee_net(gross, 0, FLOOR, MAX, eight).unwrap(), gross);
     }
 
     #[test]
-    fn certik_nine_lot_example_needs_a_signed_count() {
+    fn nine_lots_with_a_zero_fee_are_refused() {
 
 
 
         let gross = 9 * 330_000;
         assert_err(
-            claim_fee_net(gross, 0, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK),
+            claim_fee_net(gross, 0, FLOOR, MAX, EIGHT_CENTS),
             CotError::ClaimFeeBelowFloor,
         );
 
 
-        assert_err(claim_fee_floor_slack(Some(9)), CotError::InvalidLotCount);
+        assert_err(claim_fee_floor_slack(9), CotError::InvalidLotCount);
     }
 
     #[test]
     fn fee_math_never_overflows() {
         let max_fee = bps_of(u64::MAX, MAX).unwrap();
-        assert_eq!(claim_fee_net(u64::MAX, max_fee, FLOOR, MAX, CLAIM_FEE_FLOOR_SLACK).unwrap(), u64::MAX - max_fee);
+        assert_eq!(claim_fee_net(u64::MAX, max_fee, FLOOR, MAX, EIGHT_CENTS).unwrap(), u64::MAX - max_fee);
     }
 }

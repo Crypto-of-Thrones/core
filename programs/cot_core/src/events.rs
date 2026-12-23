@@ -188,6 +188,9 @@ pub struct LedgerReanchored {
     pub hash: [u8; 32],
     pub min_epoch: u64,
     pub ts: i64,
+
+
+    pub prev_hash: [u8; 32],
 }
 
 

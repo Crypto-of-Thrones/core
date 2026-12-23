@@ -174,4 +174,8 @@ pub enum CotError {
 
     #[msg("Treasury requires a memo and the SPL Memo program was not passed")]
     TreasuryMemoProgramMissing,
+
+
+    #[msg("A settlement cap is below the use its window still holds")]
+    SettleCapBelowWindowUse,
 }

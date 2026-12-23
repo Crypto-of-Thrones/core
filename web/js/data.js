@@ -8,6 +8,10 @@ export const TOKEN = gamePage ? t('net.token', null, 'tokens') : TICKER_DEFAULT;
 export const UNIT = TOKEN.replace(/^\$/, '').toUpperCase();
 export const GAME = 'Crypto of Thrones';
 
+let priceClock = () => Date.now();
+export const priceNow = () => priceClock();
+export const setPriceClock = (clock) => { priceClock = clock; };
+
 export const LORD_XP_BASE = 100;
 export const LORD_CLAIM_LEVEL = 3;
 export const LORD_MAX_LEVEL = 50;
@@ -181,7 +185,7 @@ export const PASS = {
 export const LEVEL_PRICE = 2000;
 export const LEVEL_RARITY_PRICE = { common: 2000, uncommon: 3500, rare: 6000, epic: 10000, legendary: 18000, mythic: 30000 };
 export const LEVEL_MAX = { common: 20, uncommon: 25, rare: 30, epic: 35, legendary: 40, mythic: 50 };
-export const levelPrice = (rarity, level, h = null) => mintPrice((LEVEL_RARITY_PRICE[rarity] ?? cotPrice(LEVEL_PRICE)) * Math.max(1, level), h);
+export const levelPrice = (rarity, level, h = null, now = undefined) => mintPrice((LEVEL_RARITY_PRICE[rarity] ?? cotPrice(LEVEL_PRICE)) * Math.max(1, level), h, now);
 export const LORD_XP_WAVE = 1;
 export const LORD_XP_BOSS = 5;
 
@@ -204,24 +208,24 @@ export const SUMMON_COST = BALANCE.summon.cost;
 export const summonCost = () => cotPrice(SUMMON_COST);
 export const MINT_TIER = { id: 2, factor: 0.1, plate: '1k', convertAt: Date.UTC(2026, 11, 25, 15) };
 export const LEVEL_UP_END = MINT_TIER.convertAt;
-export const levelUpOpen = (now = Date.now()) => now < MINT_TIER.convertAt;
+export const levelUpOpen = (now = priceNow()) => now < MINT_TIER.convertAt;
 export const LEVEL_SCROLL_XP = 120;
-export const noLevelScrolls = (items, now = Date.now()) => (levelUpOpen(now) || !(items || []).some((it) => it.kind === 'level')
+export const noLevelScrolls = (items, now = priceNow()) => (levelUpOpen(now) || !(items || []).some((it) => it.kind === 'level')
   ? items
   : items.map((it) => (it.kind === 'level' ? { kind: 'xp', n: LEVEL_SCROLL_XP * (it.n || 1) } : it)));
 const mintField = (h) => h?.mint === MINT_TIER.id;
-export const isMintTier = (h, now = Date.now()) => mintField(h) || (!!h && !h.trial && now >= MINT_TIER.convertAt);
+export const isMintTier = (h, now = undefined) => mintField(h) || (!!h && !h.trial && (now === undefined ? priceNow() : now) >= MINT_TIER.convertAt);
 export const mintFarmMult = (h, now) => (isMintTier(h, now) ? MINT_TIER.factor : 1);
 export const legMintMult = (h) => (mintField(h) ? MINT_TIER.factor : 1);
 export const mintConvert = (h, at) => {
   if (h && !h.trial && !mintField(h) && at >= MINT_TIER.convertAt) h.mint = MINT_TIER.id;
   return h;
 };
-export const mintDaysLeft = (now = Date.now()) => Math.max(0, Math.ceil((MINT_TIER.convertAt - now) / 86400e3));
-export const mintPrice = (price, h) => (isMintTier(h) && price > 0 ? roundCot(price * MINT_TIER.factor) : price);
+export const mintDaysLeft = (now = priceNow()) => Math.max(0, Math.ceil((MINT_TIER.convertAt - now) / 86400e3));
+export const mintPrice = (price, h, now = undefined) => (isMintTier(h, now) && price > 0 ? roundCot(price * MINT_TIER.factor) : price);
 export const mintCost = () => cotPrice(SUMMON_COST * MINT_TIER.factor);
 export const summonPrice = (from, war) => (from === 'war' && war !== 'new' ? summonCost() : mintCost());
-export const oldWarNotice = ({ left, fmt, when }, at = Date.now()) => {
+export const oldWarNotice = ({ left, fmt, when }, at = priceNow()) => {
   const vars = { n: fmt(summonPrice('war')), m: fmt(mintCost()), left };
   return at < MINT_TIER.convertAt
     ? t('summon.shop.warPriceUntil', { ...vars, ...when(MINT_TIER.convertAt) }, 'Warning: only War balance from before Nov 25 (the Mint 1k launch) pays here: {n} a mint, gives MINT10k, which becomes MINT1k on {utc} ({local} your time). The Shop price of a MINT1k is {m}. Left: {left}')
@@ -497,7 +501,7 @@ export const castlePriceAt = (c, at) => (at < CASTLE_PRICE_DROP_AT ? c.priceBefo
 export const castlePriceDropNotice = (date, at = Date.now()) => (at < CASTLE_PRICE_DROP_AT
   ? t('data.castles.priceDrop', { date: date(CASTLE_PRICE_DROP_AT) }, 'From {date}, every castle costs a tenth of its current price.')
   : null);
-for (const c of CASTLES) Object.defineProperty(c, 'price', { enumerable: false, configurable: true, get: () => castlePriceAt(c, Date.now()) });
+for (const c of CASTLES) Object.defineProperty(c, 'price', { enumerable: false, configurable: true, get: () => castlePriceAt(c, priceNow()) });
 export const OUTSIDE_REST = 0.5;
 export const castleFarmMult = (c) => 1 + (c ? c.bonus : 0) / 100;
 export const CASTLE_MERGE = Object.freeze({ from: Object.freeze([0, 1]), to: 2 });
@@ -988,10 +992,10 @@ export const MARKET = {
   horseBase: Object.fromEntries(Object.entries(HORSES).map(([r, x]) => [r, x.price])),
 };
 
-export const heroValue = (key, level = 1, h = null) =>
-  Math.round((MARKET.heroBase[HEROES[key].rarity] * mintFarmMult(h) * (1 + MARKET.levelStep * (level - 1))) / 100) * 100;
+export const heroValue = (key, level = 1, h = null, now = undefined) =>
+  Math.round((MARKET.heroBase[HEROES[key].rarity] * mintFarmMult(h, now) * (1 + MARKET.levelStep * (level - 1))) / 100) * 100;
 
-export const heroListFloor = (rarity, h = null) => (isMintTier(h) ? MARKET.heroFloorMint : MARKET.heroFloor)[rarity] || 0;
+export const heroListFloor = (rarity, h = null, now = undefined) => (isMintTier(h, now) ? MARKET.heroFloorMint : MARKET.heroFloor)[rarity] || 0;
 
 export const AUCTION = {
   mintMs: 24 * 3600e3,

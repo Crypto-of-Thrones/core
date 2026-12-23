@@ -355,14 +355,6 @@ impl SettleAmounts {
 
 
 
-
-
-    pub fn capped(&self, caps: &SettleAmounts) -> SettleAmounts {
-        self.zip(caps, u64::min)
-    }
-
-
-
     pub fn all_at_most(&self, max: u64) -> bool {
         self.within(&SettleAmounts {
             burn: max,

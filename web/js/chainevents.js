@@ -93,6 +93,7 @@ export const LAYOUTS = {
     LedgerReanchored: [
       ['admin', 'pubkey'], ['previous_epochs_settled', 'u64'], ['previous_epoch', 'u64'], ['previous_hash', 'hash'],
       ['epoch', 'u64'], ['root', 'hash'], ['leaf_count', 'u64'], ['hash', 'hash'], ['min_epoch', 'u64'], ['ts', 'i64'],
+      ['prev_hash', 'hash'],
     ],
     SolAuctionOpened: [['id', 'u64'], ['run_ref', 'hash'], ['opener', 'pubkey'], ['min_bid', 'u64'], ['start_ts', 'i64'], ['end_ts', 'i64'], ['ts', 'i64']],
     SolBidPlaced: [
@@ -105,6 +106,8 @@ export const LAYOUTS = {
     SolAuctionCancelled: [['id', 'u64'], ['by', 'pubkey'], ['leader', 'pubkey'], ['amount', 'u64'], ['to_treasury', 'u64'], ['ts', 'i64']],
   },
 };
+
+const APPENDED = { LedgerReanchored: 'prev_hash' };
 
 class Reader {
   constructor(bytes) {
@@ -174,13 +177,17 @@ export async function decodeEvent(bytes, idl = 'v1') {
   if (bytes.length < 8) return null;
   const hit = (await discriminators(idl)).get(toHex(bytes.subarray(0, 8)));
   if (!hit) return null;
-  try {
-    const r = new Reader(bytes.subarray(8));
-    const data = r.struct(hit[1]);
-    return r.o === r.b.length ? { name: hit[0], data } : null;
-  } catch {
-    return null;
-  }
+  const [name, fields] = hit;
+  const read = (layout) => {
+    try {
+      const r = new Reader(bytes.subarray(8));
+      const data = r.struct(layout);
+      return r.o === r.b.length ? { name, data } : null;
+    } catch {
+      return null;
+    }
+  };
+  return read(fields) ?? (APPENDED[name] ? read(fields.filter(([f]) => f !== APPENDED[name])) : null);
 }
 
 const INVOKE_RE = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[\d+\]$/;

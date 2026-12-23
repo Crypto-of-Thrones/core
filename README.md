@@ -45,8 +45,9 @@ and check them against the public record, without trusting the game servers.
 - **The deterministic game rules.** The hunt engine and the rule modules (summons, fusion,
   training, boxes, lottery, raids, joust, world boss, expeditions, homestead and more), with the
   tables and percentages they read. The game server imports these same modules.
-- **The on-chain program.** The Solana program (Anchor) that holds player balances, checks signed
-  vouchers, splits fees and settles the ledger epochs, with a reproducible build script.
+- **The on-chain program.** The Solana program (Anchor) that holds the game's token vaults, checks signed
+  vouchers, splits fees and settles the ledger epochs, with a reproducible build script. In-game
+  balances are kept by the server and recorded in the ledger, not by the program.
 
 ## What it is not
 
@@ -93,7 +94,15 @@ summary, and then exits with code 1 if any check failed (0 when everything passe
 error or when the ledger cannot be read, 3 when every check passed but some part of the proof did
 not run: no draw replayed, an anchor not read on chain, no anchor on chain yet, or, with
 `--mainnet`, the public record of a collective prize not read, a hidden entry that moves value, or
-any hidden entry when the ledger was not read from the official game API, see below). Useful flags:
+any hidden entry when the ledger was not read from the official game API, see below).
+
+A large account takes minutes, not seconds. The time depends mostly on how fast the game API and your
+RPC answer. While it runs, `verify.mjs` prints on stderr, every 10 seconds, the step it is in and how
+many entries are done; stdout holds only the result. A request with no answer within 60 seconds fails
+with an error that names the server: the run then ends with that error, or the entry it was for is
+reported without a `PASS` (`FAIL`, `WAIT` or `SIG`). Run it again.
+
+Useful flags:
 
 | Flag | Meaning |
 |---|---|
@@ -352,7 +361,8 @@ what was recorded.
 ## The on-chain program and its verifiable build
 
 `programs/cot_core/` is the Solana program, written with [Anchor](https://www.anchor-lang.com).
-It keeps the vault and player accounts, spends and pays with fee splits checked in integer math,
+It keeps the token vaults and, for each wallet, an account with its nonces, order number and daily
+limits (`PlayerState`, no balance), spends and pays with fee splits checked in integer math,
 accepts claims only with a voucher signed by the game's signer and a unique nonce, and settles the
 hourly ledger epochs (`settle_epoch`). `programs/cot_core/idl/cot_core.json` is its interface;
 its `address` fields carry the mainnet program id below (the export writes it there, since a build
@@ -360,6 +370,12 @@ with default features names that id in `declare_id!`).
 
 The `Config` counter `total_claim_tax` is the lot fee of each claim (the batch claim tax), which
 stays in the reward vault; the name is kept from the first version of the program.
+
+The `kind` and `profile` of a `spend`, and the `kind` of a `pay_sol`, are chosen by whoever signs the
+transaction. The program accepts any `kind` and any active `profile`, which only selects how the paid
+amount is split, and copies them into the `Spent` and `SolPaid` events. They do not prove which game
+action was paid. The game server credits a `Spent` event only when its five fields `player`,
+`order_seq`, `amount`, `kind` and `profile` all equal those of the order the server created.
 
 ### Deployed program
 
@@ -372,6 +388,12 @@ stays in the reward vault; the name is kept from the first version of the progra
 | SHA-256 of the deployed `cot_core.so` (684,040 bytes) | `3d9080fe3b08c59698d87a275987d5d5d2facab1cae5f2c1a932a70915df3cd2` |
 | Upgrade authority | a Squads multisig vault (2 of 3 signers, 48 hour time lock); read it on chain with `solana program show <program id>` |
 | Devnet beta program | `9Ba34xzmNb9WP8YrhRi2brwnFJLdNsAZrQmgA6FRK5k4` (built with the cargo feature `devnet`) |
+
+**The program source in `programs/` is not deployed yet.** Since v0.1.22 it holds a newer build,
+which takes effect only after an upgrade signed through the multisig. Mainnet still runs the build
+of core v0.1.16 in the table above. The verifiable build of the newer source has the executable
+hash `fb46733724b8c0a600bf5726c114a80e5ee1b81742b565798bd89fd522e2d231`, which is not the hash on
+chain. [CHANGELOG.md](CHANGELOG.md) lists what changes.
 
 ### Audit scope of the program
 
@@ -408,17 +430,21 @@ Rust 1.89.0 and LLVM 20): it downloads the official `platform-tools-linux-x86_64
 its SHA-256 is `876b5c294a38d41d40bed4592911091e92cc3f399dd17a0f9cac87b1df9ab120`, and makes
 `cargo-build-sbf` use that copy instead of downloading its own. If you run `solana-verify`
 yourself instead of the script (`build`, `verify-from-repo`), pass the same arguments, and
-`cargo-build-sbf` downloads the same asset:
+`cargo-build-sbf` downloads the same asset. The commands below use v0.1.16, the release whose
+program is deployed (`81f9b8840252a87d75bc1f4821ec1b14ed6ba9af` is its commit):
 
 ```sh
 solana-verify verify-from-repo --mount-path programs --library-name cot_core \
   --program-id Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC \
+  --commit-hash 81f9b8840252a87d75bc1f4821ec1b14ed6ba9af \
   --arch v3 "--cargo-build-sbf-args=--tools-version v1.53" \
   https://github.com/Crypto-of-Thrones/core
 ```
 
+After the result the tool offers to upload the verification data on-chain. Answer `n`: the check is already done, and uploading needs a funded key.
+
 ```sh
-git clone https://github.com/Crypto-of-Thrones/core.git && cd core/programs
+git clone --branch v0.1.16 https://github.com/Crypto-of-Thrones/core.git && cd core/programs
 bash scripts/verifiable-build.sh          # mainnet build, default features
 solana-verify get-program-hash -u https://api.mainnet-beta.solana.com \
   Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC
@@ -438,6 +464,8 @@ That history is not public, so the binding between this repository and the deplo
 the reproduced hash above, not the commit id: the `source_revision` of the deployed program is a
 commit of the game's repository, not of this one, and looking it up here finds nothing. The field changes only with a program upgrade,
 signed through the multisig. The `auditors` field names the external auditor and the state of the audit when the deployed binary was built.
+Until the pending upgrade, the deployed program names `v0.1.16` and the source in `programs/` names
+`v0.1.22`; both read `CertiK (audit in progress)`.
 
 ## Verification pipeline
 

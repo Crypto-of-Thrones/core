@@ -112,15 +112,16 @@ pub fn claim_with_voucher_handler(ctx: Context<ClaimWithVoucher>, voucher: Claim
 
 
     require!(now <= v.expiry, CotError::VoucherExpired);
+
+
     let max_expiry = now
-        .checked_add(config.voucher_max_ttl_secs)
+        .checked_add(config.voucher_max_ttl_secs.min(MAX_VOUCHER_TTL_SECS))
         .ok_or(CotError::MathOverflow)?;
     require!(v.expiry <= max_expiry, CotError::VoucherExpiryTooFar);
     require!(
         v.nonce > ctx.accounts.player_state.last_nonce,
         CotError::NonceNotIncreasing
     );
-
 
 
 

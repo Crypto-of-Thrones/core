@@ -87,6 +87,7 @@
 
 
 
+
 use anchor_lang::prelude::*;
 
 use crate::constants::*;
@@ -139,9 +140,11 @@ pub fn cancel_nonce_handler(ctx: Context<CancelNonce>, voucher: ClaimVoucher) ->
 
 
 
+
+
     let cancellable_after = v
         .expiry
-        .checked_add(ctx.accounts.config.voucher_max_ttl_secs)
+        .checked_add(MAX_VOUCHER_TTL_SECS)
         .ok_or(CotError::MathOverflow)?;
     require!(now > cancellable_after, CotError::VoucherNotExpired);
 

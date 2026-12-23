@@ -114,7 +114,15 @@ const TRIAL_CAP_FACTOR1 = 15_000;
 const json = (x) => JSON.stringify(x);
 const gatedPair = (x) => Array.isArray(x) && x.length === 2 && Number.isSafeInteger(x[1]) && spendGated(x[0], x[1]);
 const dataText = (e) => (typeof e.data === 'string' ? e.data : json(e.data));
-const dataOf = (e) => (typeof e.data === 'string' ? JSON.parse(e.data) : e.data) || {};
+const parsedData = new WeakMap();
+const dataOf = (e) => {
+  if (typeof e.data !== 'string') return e.data || {};
+  const had = parsedData.get(e);
+  if (had && had.text === e.data) return had.data;
+  const data = JSON.parse(e.data) || {};
+  parsedData.set(e, { text: e.data, data });
+  return data;
+};
 
 export { DRAW_COUNT_MAX };
 export const countOk = drawCountOk;
@@ -181,6 +189,28 @@ export async function verifyChain(entries, opts = {}) {
     if (i && e.ts < list[i - 1].ts - (rankJobEntry(e) ? RANK_JOB_SPAN_MS : TS_BACK_SLACK_MS)) return { ok: false, at: e.seq, why: 'ts' };
   }
   return verifyAuditChain(list.map((e) => ({ ...e, data: e.data == null ? null : dataText(e) })), first.seq === 1 ? GENESIS : first.prev, { realm: opts.realm === true });
+}
+
+const chainFieldsOf = (e) => ({ seq: e.seq, ts: e.ts, kind: e.kind, data: e.data == null ? e.data : dataText(e), prev: e.prev, hash: e.hash, redacted: e.redacted, private: e.private });
+const chainFieldsSame = (was, e) => was.seq === e.seq && was.hash === e.hash && was.prev === e.prev && was.ts === e.ts && was.kind === e.kind
+  && was.redacted === e.redacted && was.private === e.private && was.data === (e.data == null ? e.data : dataText(e));
+const chainPrefixes = new WeakMap();
+
+async function prefixChain(entries, upTo, realm) {
+  const list = [...upTo].sort((a, b) => a.seq - b.seq);
+  let memo = chainPrefixes.get(entries);
+  let same = 0;
+  if (memo && memo.realm === realm) while (same < memo.rows.length && same < list.length && chainFieldsSame(memo.rows[same], list[same])) same++;
+  if (same && same === list.length) return { ok: true, head: list.at(-1).hash };
+  if (!memo || same < memo.rows.length) memo = { realm, rows: memo ? memo.rows.slice(0, same) : [] };
+  const rest = list[0]?.seq < 1 ? list : list.slice(Math.max(0, same - 1));
+  const fields = list.slice(same).map(chainFieldsOf);
+  const c = await verifyChain(rest, { realm });
+  if (c.ok && memo.rows.length === same) {
+    for (const f of fields) memo.rows.push(f);
+    chainPrefixes.set(entries, memo);
+  }
+  return c;
 }
 
 const slice = (u, from = 0, to = u.length) => {
@@ -1155,6 +1185,7 @@ export const RULES = {
       if (r.battle !== a.battle) return false;
       if (!raidOnceOk(ctx?.act, ctx?.entries)) return false;
       if (raidDayOk(ctx?.act, ctx?.entries) === false) return false;
+      if (!revengeOk(a, r, ctx)) return false;
       if ((r.free === true || a.defender?.free === true) && !freeRaidOk(draw, ctx)) return false;
       if (r.pay !== undefined ? !(r.won && r.pay === 'pvpLoot' && lootPaid(r, r.gain, ctx)) : !noChestPay(ctx)) return false;
       if (a.att === undefined ? raidActInputs(draw, ctx) : (json(a.att) !== json(r.att) || a.lootLeft !== r.lootLeft || json(a.defender?.dfd) !== json(r.dfd))) return false;
@@ -1176,6 +1207,7 @@ export const RULES = {
     count: () => 1,
     check: (u, a, r, extra, draw, ctx) => {
       if (r.battle !== a.battle || r.attacker !== a.attacker) return false;
+      if (!revengeOk(a, r, ctx)) return false;
       if ((r.free === true || a.free === true) && !freeRaidOk(draw, ctx)) return false;
       if (r.cancelled) return r.take === 0 && r.ret === 0 && r.pay === undefined && noChestPay(ctx);
       if (r.pay !== undefined ? !(r.held && r.pay === 'pvpDefend' && lootPaid(r, r.ret, ctx)) : !noChestPay(ctx)) return false;
@@ -1382,8 +1414,14 @@ export const RULES = {
       const v = extra;
       if (!v || v.id !== r.fight || !Array.isArray(v.list) || !Number.isFinite(v.result?.rewardPool) || !ctx.acct) return null;
       if (r.boss !== v.result.boss || (v.boss !== undefined && v.boss !== v.result.boss)) return false;
-      if (r.boss !== undefined && !BOSSES.some((b) => b.key === r.boss)) return false;
+      if (!BOSSES.some((b) => b.key === r.boss)) return false;
+      const startAt = fightStartOf(r.fight);
+      if (!(legacyOk(ctx) && r.fight < VIGIL_PINNED_DAY) && (startAt === null || v.at !== startAt || v.n !== Number.parseInt(String(r.fight).slice(11), 10))) return false;
       if (v.result.hp !== undefined && v.result.hp !== vigilHp(v.n, v.at, r.boss, prizeCount(v.list))) return false;
+      if (v.list.length && v.list.every((y) => /^[a-z2-7]{32}$/.test(y?.acct)) && !/[0-9a-f]{40}/.test(json(v.list))) {
+        if (ctx.ruleNote) ctx.ruleNote.why = PUBLIC_IDS_WHY;
+        return null;
+      }
       const seal = toHex(await sha256(utf8(json({ v: 1, id: r.fight, round: draw.round, chain: draw.chain, list: v.list }))));
       if (seal !== r.seal) return false;
       if (new Set(v.list.map((y) => y?.acct)).size !== v.list.length) return false;
@@ -1593,8 +1631,7 @@ export function loginStreakOk(day, x, entries) {
   const prev = span.find((y) => y.kind === 'login');
   if (prev) {
     const j = utc(x.ts) - utc(prev.ts);
-    if (j === 0) return false;
-    if (j < 0) return null;
+    if (j <= 0) return false;
     if (j >= 7) return true;
     const k = hiddenRow(prev) ? undefined : dataOf(prev).refs?.day;
     if (!Number.isSafeInteger(k)) return null;
@@ -4603,6 +4640,34 @@ function equipRarityForged(span) {
   return false;
 }
 
+function gearWithoutOrigin(span) {
+  const bare = new Set();
+  const given = new Set();
+  const passed = new Map();
+  const listings = new Map();
+  for (const x of [...span].sort((a, b) => a.seq - b.seq)) {
+    const d = dataOf(x);
+    const r = d.refs || {};
+    for (const [id] of gearGiven(x, d, r, listings)) given.add(id);
+    if (d.stage !== 'act') continue;
+    if (x.kind === 'passLevel') {
+      for (const it of Array.isArray(r.items) ? r.items : []) {
+        const k = `${it?.slot}:${it?.rarity}`;
+        if (it?.kind === 'gear') passed.set(k, (passed.get(k) || 0) + (Number.isSafeInteger(it.n) && it.n > 0 ? it.n : 1));
+      }
+    } else if (x.kind === 'equip' && r.on !== undefined) {
+      for (const p of Array.isArray(r.pieces) ? r.pieces : [r]) {
+        const k = `${p?.slot}:${p?.rarity}`;
+        if (given.has(p?.piece)) continue;
+        if (!(passed.get(k) > 0)) { bare.add(p); continue; }
+        passed.set(k, passed.get(k) - 1);
+        given.add(p.piece);
+      }
+    }
+  }
+  return bare;
+}
+
 function wearBook() {
   const life = new Map();
   const wearFrom = (ts) => Math.max(ts, GEAR_WEAR_FROM);
@@ -4668,13 +4733,14 @@ function gearRepairHeldOk(act, entries) {
   });
 }
 
-export function legsGearOk(rev, r, entries) {
+export function legsGearOk(rev, r, entries, told = false) {
   const legs = (r?.engine?.legs || []).filter((l) => Number.isFinite(l?.from) && Array.isArray(l.heroes) && l.heroes.some((h) => h?.gearFarm !== undefined));
   if (!legs.length) return true;
   const { span, wipe, whole } = sinceWipe(entries || [], rev.seq);
   if (!whole || wipe?.kind === 'accountMoveIn' || span.some((x) => hiddenRow(x) || (maskedRow(x) && (x.kind === 'equip' || x.kind === 'gearRepair')))) return true;
-  if (equipRarityForged(span)) return false;
+  if (!told && equipRarityForged(span)) return false;
   const rows = span.filter((x) => (x.kind === 'equip' || x.kind === 'gearRepair') && dataOf(x).stage === 'act').sort((a, b) => a.seq - b.seq);
+  const bare = told ? gearWithoutOrigin(span) : new Set();
   return legs.every((l) => {
     const worn = new Map();
     const { life, startWear, stopWear, fillWear } = wearBook();
@@ -4683,7 +4749,7 @@ export function legsGearOk(rev, r, entries) {
       const sets = new Map();
       for (const [m, slots] of worn) {
         const set = setRarityOf(SET_SLOTS.map((s) => slots.get(s)?.rarity));
-        if (!set) continue;
+        if (!set || SET_SLOTS.some((s) => slots.get(s).bare)) continue;
         const bound = Math.min(...SET_SLOTS.map((s) => { const w = life.get(slots.get(s).piece); return (w?.on ?? GEAR_WEAR_FROM) + (w?.left ?? SET_LIFE_MS); }));
         sets.set(m, [GEAR_SET_FARM[set], bound]);
       }
@@ -4705,7 +4771,7 @@ export function legsGearOk(rev, r, entries) {
           if (prev !== p?.piece) stopWear(prev, x.ts);
           if (life.get(p?.piece)?.on === undefined || prev !== p?.piece) startWear(p?.piece, x.ts);
           if (p?.piece != null) for (const slots of worn.values()) for (const [s, w] of slots) if (w.piece === p.piece) slots.delete(s);
-          if (refs.on !== 'hero') (worn.get(refs.on) || worn.set(refs.on, new Map()).get(refs.on)).set(p?.slot, { rarity: p?.rarity, piece: p?.piece });
+          if (refs.on !== 'hero') (worn.get(refs.on) || worn.set(refs.on, new Map()).get(refs.on)).set(p?.slot, { rarity: p?.rarity, piece: p?.piece, bare: bare.has(p) });
         }
       }
     };
@@ -4740,6 +4806,12 @@ export function legsCutOk(kind, r) {
   return true;
 }
 
+export function legsFillOk(r) {
+  const legs = r?.engine?.legs;
+  if (!Array.isArray(legs) || !legs.length) return true;
+  return legs.every((l, i) => l?.from === (i ? legs[i - 1]?.to : r.from)) && legs.at(-1)?.to === r.to;
+}
+
 export const LEG_FIELDS_FROM = Object.freeze({
   squireRest: Date.UTC(2026, 10, 21, 18, 18, 34, 763),
   castleRarity: Date.UTC(2026, 10, 28, 21, 17, 20, 344),
@@ -4762,6 +4834,7 @@ async function huntCheck(u, r, info, draw, ctx, kind) {
   if ((r.engine?.legs || []).some((l) => l?.oilUntil > 0)) return false;
   if ((r.engine?.legs || []).some((l) => legHeroesBad(l?.heroes, l?.from))) return false;
   if (!legsCutOk(kind ?? ctx?.entry?.kind, r)) return false;
+  if (!legacyOk(ctx) && !legsFillOk(r)) return false;
   if (Array.isArray(r.dropRolls) && !r.dropRolls.filter((x) => x?.[1] === 'wave').every((x, i) => x[2] === i + 1)) return false;
   if (ctx?.entry && ctx.entries && !huntSpanOk(ctx.entry, r, ctx.entries)) return false;
   const actionId = ctx?.entry ? dataOf(ctx.entry).actionId ?? null : null;
@@ -4781,6 +4854,7 @@ async function huntCheck(u, r, info, draw, ctx, kind) {
   if (ctx?.entry && ctx.entries && !legsHorseOk(ctx.entry, r, ctx.entries)) return false;
   if (ctx?.entry && ctx.entries && !legsLifeOk(ctx.entry, ctx.entries)) return false;
   if (ctx?.entry && ctx.entries && !legsGearOk(ctx.entry, r, ctx.entries)) return false;
+  const gearTold = !(ctx?.entry && ctx.entries) || legsGearOk(ctx.entry, r, ctx.entries, true);
   if (r.dropRolls !== undefined) {
     if (!Array.isArray(r.dropRolls) || json(r.dropRolls.map((x) => x[0])) !== json(r.drops)) return false;
     for (const [, kind, k, items] of r.dropRolls) {
@@ -4795,7 +4869,7 @@ async function huntCheck(u, r, info, draw, ctx, kind) {
     if (p === false) return false;
     if (p === null) unread = true;
   }
-  return unread || drops === null || held === null || (forgivenLate && !Number.isFinite(ctx?.entry?.ts)) ? null : true;
+  return unread || drops === null || held === null || !gearTold || (forgivenLate && !Number.isFinite(ctx?.entry?.ts)) ? null : true;
 }
 
 async function fightPaid(f, r, info, read, anchor) {
@@ -5271,6 +5345,10 @@ export function raidOnceOk(act, entries) {
   });
 }
 
+export const NO_REVENGE_FROM = Date.UTC(2026, 11, 2);
+
+const revengeOk = (a, r, ctx) => legacyOk(ctx) || !(a.revenge || r.revenge) || ctx.act?.ts < NO_REVENGE_FROM;
+
 export function joustDayOk(act, entries) {
   const d = act ? dataOf(act) : null;
   if (!d || act.kind !== 'joust' || d.stage !== 'act' || d.refs?.match !== undefined || d.refs?.team !== undefined || d.refs?.redeem !== undefined || !Number.isFinite(act.ts)) return true;
@@ -5643,7 +5721,7 @@ export async function verifyEntry(e, entries, opts = {}) {
   if (masked && !maskFits(e.kind, dataOf(e))) return bad('mask');
   const hidden =(round) => done({ status: 'hidden', steps, why: 'redacted', ...(round !== undefined ? { round } : {}) });
   const upTo = entries.filter((x) => x.seq <= e.seq);
-  const c = await verifyChain(upTo.length ? upTo : [e], { realm: opts.realm === true });
+  const c = await prefixChain(entries, upTo.length ? upTo : [e], opts.realm === true);
   const own = Number.isSafeInteger(e.seq) ? entries.find((x) => x.seq === e.seq) : undefined;
   const sameData = (x, y) => (typeof x === 'string' || typeof y === 'string' ? x === y : json(x ?? null) === json(y ?? null));
   const bound = !!own && (own === e || (own.hash === e.hash && own.prev === e.prev && own.ts === e.ts && own.kind === e.kind
@@ -6233,7 +6311,8 @@ export async function checkProof(p, entries, seq, acct = null) {
   if (seq < leaf.seqFrom || seq > leaf.seqTo) return bad('range');
   const run = entries.filter((x) => x.seq >= seq && x.seq <= leaf.seqTo);
   if (run.length !== leaf.seqTo - seq + 1) return bad('range');
-  const c = await verifyChain(run);
+  const whole = await prefixChain(entries, entries.filter((x) => x.seq <= leaf.seqTo), false);
+  const c = whole.ok ? { ok: true, head: run.at(-1).hash } : await verifyChain(run);
   if (!c.ok || c.head !== leaf.headHash) return bad('head');
   if ((await leafHash(leaf.acct, leaf.seqFrom, leaf.seqTo, leaf.headHash)) !== leaf.hash) return bad('leaf');
   if (!Array.isArray(p.path) || !(await verifyMerkleProof(leaf.hash, p.path, p.root))) return bad('path');

@@ -2650,6 +2650,11 @@
       "code": 6069,
       "name": "TreasuryMemoProgramMissing",
       "msg": "Treasury requires a memo and the SPL Memo program was not passed"
+    },
+    {
+      "code": 6070,
+      "name": "SettleCapBelowWindowUse",
+      "msg": "A settlement cap is below the use its window still holds"
     }
   ],
   "types": [
@@ -3394,6 +3399,15 @@
           {
             "name": "ts",
             "type": "i64"
+          },
+          {
+            "name": "prev_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           }
         ]
       }
@@ -3580,6 +3594,15 @@
           },
           {
             "name": "hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "prev_hash",
             "type": {
               "array": [
                 "u8",

@@ -81,6 +81,7 @@ pub const SETTLE_WINDOW_SECS: i64 = LEDGER_EPOCH_SECS;
 
 
 
+
 pub const MAX_SETTLE_CAP: u64 = 2_000_000 * 10u64.pow(MINT_DECIMALS as u32);
 
 
@@ -96,13 +97,6 @@ pub const MAX_SETTLE_FIRST_LOOKBACK_EPOCHS: u64 = 7 * 24;
 
 
 
-pub const VOUCHER_DOMAIN: &[u8; 12] = b"COT_CLAIM_V3";
-
-
-
-
-pub const VOUCHER_MESSAGE_LEN: usize = 12 + 32 + 32 + 8 + 8 + 32 + 32 + 8 + 8;
-
 
 
 
@@ -113,7 +107,9 @@ pub const VOUCHER_MESSAGE_LEN: usize = 12 + 32 + 32 + 8 + 8 + 32 + 32 + 8 + 8;
 pub const VOUCHER_DOMAIN_V4: &[u8; 12] = b"COT_CLAIM_V4";
 
 
-pub const VOUCHER_MESSAGE_LEN_V4: usize = VOUCHER_MESSAGE_LEN + 1;
+
+
+pub const VOUCHER_MESSAGE_LEN_V4: usize = 12 + 32 + 32 + 8 + 8 + 32 + 32 + 8 + 8 + 1;
 
 
 
@@ -122,17 +118,12 @@ pub const MAX_CLAIM_LOTS: u64 = 8;
 
 
 
+
+
+
+
+
 pub const FEE_CENT_BASE_UNITS: u64 = 10_000;
-
-
-
-
-
-
-
-
-
-pub const CLAIM_FEE_FLOOR_SLACK: u64 = MAX_CLAIM_LOTS * FEE_CENT_BASE_UNITS;
 
 
 
@@ -170,14 +161,22 @@ pub const MAX_CLAIM_FEE_BPS: u16 = 1_500;
 pub const MAX_CLAIM_TAX_BPS: u16 = 3_000;
 
 
+
 pub const MIN_EPOCH_DURATION_SECS: i64 = 3_600;
 pub const MAX_EPOCH_DURATION_SECS: i64 = 7 * SECONDS_PER_DAY;
 
 
 
 
+
+
+
+
+
+
+
 pub const MIN_VOUCHER_TTL_SECS: i64 = 60;
-pub const MAX_VOUCHER_TTL_SECS: i64 = SECONDS_PER_DAY;
+pub const MAX_VOUCHER_TTL_SECS: i64 = 900;
 
 
 
