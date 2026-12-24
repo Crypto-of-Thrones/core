@@ -51,7 +51,7 @@ import { runLeg } from './huntengine.js';
 import { DEATH_FROM, DEATH_FARM, REPAIR_COT, bornOf, diesAt, farmedOf, inheritLife } from './mercdeath.js';
 import { potRound, repairPotions } from './data.js';
 import { replayHour } from './huntengine.js';
-import { legEnergyBreaks } from './huntengine.js';
+import { legEnergyBreaks, legEnergyAfter } from './huntengine.js';
 import { holdStartOf, holdFarmAt } from './huntengine.js';
 import { roiCutOk, schoolSum } from './huntengine.js';
 import { WAVES, WAVE_SLOT } from './hunt.js';
@@ -102,6 +102,7 @@ import { payAmount, usdCentsOf } from './grant.js';
 import { checkClaimRef } from './claimref.js';
 import { descentSeed } from './descentrank.js';
 import { solEntryKey, solEntrySig, solEntryWhy, solEventWallets, solEventsWhy } from './solauction.js';
+import { programAddress } from './chainevents.js';
 import { DESCENT, STAGES, isBossFloor, stageOf, waveSize } from './descentsim.js';
 import { voyageMs } from './expedition.js';
 import { forgeLevelOf } from './expedition.js';
@@ -296,6 +297,7 @@ export const BANNED_WITHHOLD_FROM = Date.UTC(2026, 11, 15, 8, 0, 55, 524);
 export const WITHHELD_WHY = 'prize withheld (ban not provable from the ledger)';
 export const FLOOR_CUT_WHY = 'prize cut (reason not provable from the ledger)';
 export const PUBLIC_IDS_WHY = 'record served with public ids (its seal covers account ids)';
+const PUBLIC_ACCT = /^([a-z2-7]{32}|hidden)$/;
 const withheldOk = (r, ctx) => r.withheld === 'banned' && ctx?.entry?.ts >= BANNED_WITHHOLD_FROM;
 export const VERIFIER_GAPS_A_FROM = Date.UTC(2026, 11, 17);
 const gapsA = (x) => Number.isFinite(x?.ts) && x.ts >= VERIFIER_GAPS_A_FROM;
@@ -1361,7 +1363,7 @@ export const RULES = {
       const book = { rooms: ev.book.rooms, joins: ev.book.joins.map(({ void: _v, ...j }) => j) };
       const seeds = toHex(await sha256(utf8(ev.seeds.join(','))));
       if (seeds !== r.seeds || ev.seeds.at(-1) !== draw.randomness) return false;
-      if (book.joins.length && book.joins.every((j) => /^[a-z2-7]{32}$/.test(j.lord)) && !/[0-9a-f]{40}/.test(json(book.joins.map((j) => [j.lord, j.hero?.id])))) {
+      if (book.joins.length && book.joins.every((j) => PUBLIC_ACCT.test(j.lord)) && !/[0-9a-f]{40}/.test(json(book.joins.map((j) => [j.lord, j.hero?.id])))) {
         if (ctx.ruleNote) ctx.ruleNote.why = PUBLIC_IDS_WHY;
         return null;
       }
@@ -1418,7 +1420,7 @@ export const RULES = {
       const startAt = fightStartOf(r.fight);
       if (!(legacyOk(ctx) && r.fight < VIGIL_PINNED_DAY) && (startAt === null || v.at !== startAt || v.n !== Number.parseInt(String(r.fight).slice(11), 10))) return false;
       if (v.result.hp !== undefined && v.result.hp !== vigilHp(v.n, v.at, r.boss, prizeCount(v.list))) return false;
-      if (v.list.length && v.list.every((y) => /^[a-z2-7]{32}$/.test(y?.acct)) && !/[0-9a-f]{40}/.test(json(v.list))) {
+      if (v.list.length && v.list.every((y) => PUBLIC_ACCT.test(y?.acct)) && !/[0-9a-f]{40}/.test(json(v.list))) {
         if (ctx.ruleNote) ctx.ruleNote.why = PUBLIC_IDS_WHY;
         return null;
       }
@@ -3957,19 +3959,25 @@ function holdIndex(entries) {
     return typeof key === 'string' && Object.hasOwn(HEROES, key) ? { key } : {};
   };
   const walk = (v, f) => { if (Array.isArray(v)) v.forEach((y) => walk(y, f)); else if (v && typeof v === 'object') { f(v); Object.values(v).forEach((y) => walk(y, f)); } };
+  let credited = -Infinity;
+  let maybe = -Infinity;
   for (const x of [...entries].sort((a, b) => a.seq - b.seq)) {
     ix.seqs.push(x.seq);
     if (x.kind === 'account_reset') { ix.resets.push(x.seq); continue; }
     if (x.kind === 'accountMoveIn') { ix.unknown.push(x.seq); continue; }
     if (x.redacted === true && (x.data == null || x.data === 'null')) { ix.unknown.push(x.seq); continue; }
-    if (x.kind === 'huntLive') continue;
+    if (x.kind === 'huntLive') {
+      maybe = Math.max(maybe, x.ts);
+      if (x.redacted !== true) credited = Math.max(credited, x.ts);
+      continue;
+    }
     let d;
     try { d = dataOf(x); } catch { ix.unknown.push(x.seq); continue; }
     const r = d.refs || {};
     for (const id of heroIdsOf(r.trialDismissed)) hero(id, x, -1);
     if (x.kind === 'hunt' || x.kind === 'away') continue;
     const text = typeof x.data === 'string' ? x.data : JSON.stringify(x.data);
-    ix.near.push({ seq: x.seq, ts: x.ts, kind: x.kind, text });
+    ix.near.push({ seq: x.seq, ts: Math.max(x.ts, credited), may: Math.max(x.ts, maybe), kind: x.kind, text, masked: x.redacted === true });
     const sq = squireMove(x.kind, d, r);
     if (sq !== 0) ix.squire.push({ seq: x.seq, ts: x.ts, n: sq });
     if (x.kind === 'castleBuy' && Number.isInteger(r.tier) && (x.redacted === true || priceOk(x) !== false)) ix.castle.push({ seq: x.seq, ts: x.ts, tiers: [r.tier], n: 1 });
@@ -4259,32 +4267,42 @@ export function legsHeldOk(rev, r, entries, boxKeys = null) {
 
 const ENERGY_KINDS = new Set(['level', 'farmEat', 'dungeonCollect', 'voyageCollect', 'mail', 'adminAdjust', 'fusionRevert']);
 const ENERGY_EPS = 1e-9;
-function legsChainOk(rev, r, entries) {
-  const breaks = legEnergyBreaks(r.engine?.legs);
-  const ix = holdIndex(entries);
-  const start = holdFrom(ix, rev.seq);
-  if (start !== undefined) {
-    for (const b of breaks) {
-      const named = ix.near.some((x) => x.seq < rev.seq && x.ts >= b.at - 1e3 && x.ts <= b.at + HOLD_SLACK_MS && ENERGY_KINDS.has(x.kind) && x.text.includes(JSON.stringify(b.id)));
-      if (!named) return false;
-    }
-  }
-  const first = r.engine?.legs?.[0];
-  if (!first || !Array.isArray(first.heroes) || !first.heroes.length) return true;
-  if (start === undefined) return null;
+function energyBefore(rev, legs, ix, start, entries) {
+  const left = new Map();
+  const want = new Set(legs.flatMap((l) => (Array.isArray(l?.heroes) ? l.heroes.map((h) => h?.id) : [])));
   const rows = revealRows(entries);
   let lo = 0;
   for (let hi = rows.length; lo < hi;) { const m = (lo + hi) >> 1; if (rows[m].seq < rev.seq) lo = m + 1; else hi = m; }
-  const prev = rows[lo - 1];
-  if (!prev || prev.seq <= start) return true;
-  if (prev.redacted === true) return null;
-  const legs = dataOf(prev).refs?.engine?.legs;
-  if (!Array.isArray(legs) || !legs.length) return true;
-  for (const b of legEnergyBreaks([legs.at(-1), first], ENERGY_EPS)) {
-    const named = ix.near.some((x) => x.seq < rev.seq && x.ts >= b.at - 1e3 && ENERGY_KINDS.has(x.kind) && x.text.includes(JSON.stringify(b.id)));
-    if (!named) return false;
+  for (let i = lo - 1; i >= 0 && rows[i].seq > start; i--) {
+    for (const id of want) if (!(ix.heroes.get(id)?.[0]?.seq <= rows[i].seq)) want.delete(id);
+    if (!want.size) break;
+    if (rows[i].redacted === true) return { left, masked: true };
+    const list = dataOf(rows[i]).refs?.engine?.legs;
+    for (const leg of Array.isArray(list) ? [...list].reverse() : []) {
+      if (!Array.isArray(leg?.heroes) || !leg.heroes.some((h) => want.has(h?.id))) continue;
+      const end = new Map();
+      legEnergyAfter(leg, end, ENERGY_EPS);
+      for (const h of leg.heroes) if (want.delete(h?.id) && end.has(h.id)) left.set(h.id, end.get(h.id));
+    }
   }
-  return true;
+  return { left, masked: false };
+}
+
+function legsChainOk(rev, r, entries) {
+  const legs = r.engine?.legs;
+  if (!Array.isArray(legs) || !legs.some((l) => Array.isArray(l?.heroes) && l.heroes.length)) return true;
+  const ix = holdIndex(entries);
+  const start = holdFrom(ix, rev.seq);
+  if (start === undefined) return null;
+  const { left, masked } = energyBefore(rev, legs, ix, start, entries);
+  let unsure = masked;
+  for (const b of legEnergyBreaks(legs, left)) {
+    const named = (k) => ix.near.some((x) => ENERGY_KINDS.has(x.kind) && (k === 'may' || !x.masked) && x.seq < rev.seq && x[k] >= b.since - 1e3 && (b.eps || x[k] <= b.at + HOLD_SLACK_MS) && x.text.includes(JSON.stringify(b.id)));
+    if (named('ts')) continue;
+    if (!named('may')) return false;
+    unsure = true;
+  }
+  return unsure ? null : true;
 }
 
 const LIFE_RESET_KINDS = new Set(['account_reset', 'accountMoveIn']);
@@ -4628,7 +4646,7 @@ function equipRarityForged(span) {
       if (d.stage !== 'act' || r.on === undefined) continue;
       for (const p of Array.isArray(r.pieces) ? r.pieces : [r]) {
         const want = known.get(p?.piece);
-        if (p?.off === undefined && typeof want === 'string' && p.rarity !== want) return true;
+        if (p?.off === undefined && typeof want === 'string' && p.rarity !== want) return x.seq;
       }
       continue;
     }
@@ -4637,18 +4655,48 @@ function equipRarityForged(span) {
     if (maskedRow(x)) continue;
     for (const [id, rarity] of gearGiven(x, d, r, listings)) known.set(id, typeof rarity === 'string' ? rarity : null);
   }
-  return false;
+  return Infinity;
 }
 
+function gearTaken(x, d, r) {
+  if (x.kind === 'marketList' && d.stage === 'act' && r.item === 'gear' && r.goods?.item?.id != null) return [[r.goods.item.id, r.goods.item.slot, r.goods.item.rarity]];
+  if ((x.kind === 'gearFusion' || x.kind === 'gearUpgrade') && d.stage === 'act' && Array.isArray(r.piecesIn)) return r.piecesIn.map((id, i) => [id, r.slotsIn?.[i] ?? r.slot, r.rarity]);
+  if (x.kind === 'adminAdjust' && Array.isArray(r.gearOut)) return r.gearOut.map((id) => [id]);
+  if (x.kind === 'gearUpgradeRevert' && Array.isArray(r.piecesOut)) return r.piecesOut.map((id) => [id]);
+  return [];
+}
+
+const GEAR_BACK_KINDS = new Set(['marketCancel', 'gearUpgradeRevert', 'adminAdjust']);
 function gearWithoutOrigin(span) {
   const bare = new Set();
   const given = new Set();
+  const gone = new Set();
   const passed = new Map();
   const listings = new Map();
+  const exits = new Map();
+  const open = new Map();
+  const returned = (id, x) => { if (open.has(id)) open.get(id).back = x.seq; open.delete(id); };
   for (const x of [...span].sort((a, b) => a.seq - b.seq)) {
     const d = dataOf(x);
     const r = d.refs || {};
-    for (const [id] of gearGiven(x, d, r, listings)) given.add(id);
+    if (open.size && maskedRow(x)) { if (GEAR_BACK_KINDS.has(x.kind)) for (const id of [...open.keys()]) returned(id, x); }
+    else if (open.size && d.stage !== 'act' && d.stage !== 'reveal') for (const [, id] of JSON.stringify(r).matchAll(/"([^"]*)"/g)) returned(id, x);
+    for (const [id, slot, rarity] of gearTaken(x, d, r)) {
+      const k = `${slot}:${rarity}`;
+      if (!given.delete(id) && !gone.has(id) && passed.get(k) > 0) passed.set(k, passed.get(k) - 1);
+      gone.add(id);
+      if (open.get(id)?.proven) continue;
+      returned(id, x);
+      open.set(id, { out: x.seq, back: Infinity, proven: !maskedRow(x) });
+      exits.set(id, [...(exits.get(id) || []), open.get(id)]);
+    }
+    const back = x.kind === 'gearUpgradeRevert' && Array.isArray(r.piecesBack) ? r.piecesBack.map((p) => [p?.id]) : [];
+    for (const [id] of [...gearGiven(x, d, r, listings), ...back]) {
+      returned(id, x);
+      if (maskedRow(x) && gone.has(id)) continue;
+      given.add(id);
+      gone.delete(id);
+    }
     if (d.stage !== 'act') continue;
     if (x.kind === 'passLevel') {
       for (const it of Array.isArray(r.items) ? r.items : []) {
@@ -4659,13 +4707,33 @@ function gearWithoutOrigin(span) {
       for (const p of Array.isArray(r.pieces) ? r.pieces : [r]) {
         const k = `${p?.slot}:${p?.rarity}`;
         if (given.has(p?.piece)) continue;
-        if (!(passed.get(k) > 0)) { bare.add(p); continue; }
+        if (gone.has(p?.piece) || !(passed.get(k) > 0)) { bare.add(p); continue; }
         passed.set(k, passed.get(k) - 1);
         given.add(p.piece);
       }
     }
   }
-  return bare;
+  return { bare, exits };
+}
+
+const gearSpans = new WeakMap();
+function gearSpan(entries, seq) {
+  let had = gearSpans.get(entries);
+  if (had?.n !== entries.length) {
+    const gear = (x) => x.kind === 'equip' || x.kind === 'gearRepair';
+    const spans = [{ from: entries.some((x) => x.seq === 1) ? 1 : Infinity, movedIn: false, all: [] }];
+    for (const x of [...entries].sort((a, b) => a.seq - b.seq)) {
+      if (WIPE_KINDS.has(x.kind)) spans.push({ from: x.seq, movedIn: x.kind === 'accountMoveIn', all: [] });
+      else spans.at(-1).all.push(x);
+    }
+    for (const s of spans) {
+      s.blind = s.all.find((x) => hiddenRow(x) || (maskedRow(x) && gear(x)));
+      s.rows = s.all.filter((x) => (gear(x) ? dataOf(x).stage === 'act' : gearTaken(x, dataOf(x), dataOf(x).refs || {}).length));
+    }
+    had = { n: entries.length, spans };
+    gearSpans.set(entries, had);
+  }
+  return had.spans.filter((s) => s.from < seq).at(-1);
 }
 
 function wearBook() {
@@ -4736,11 +4804,16 @@ function gearRepairHeldOk(act, entries) {
 export function legsGearOk(rev, r, entries, told = false) {
   const legs = (r?.engine?.legs || []).filter((l) => Number.isFinite(l?.from) && Array.isArray(l.heroes) && l.heroes.some((h) => h?.gearFarm !== undefined));
   if (!legs.length) return true;
-  const { span, wipe, whole } = sinceWipe(entries || [], rev.seq);
-  if (!whole || wipe?.kind === 'accountMoveIn' || span.some((x) => hiddenRow(x) || (maskedRow(x) && (x.kind === 'equip' || x.kind === 'gearRepair')))) return true;
-  if (!told && equipRarityForged(span)) return false;
-  const rows = span.filter((x) => (x.kind === 'equip' || x.kind === 'gearRepair') && dataOf(x).stage === 'act').sort((a, b) => a.seq - b.seq);
-  const bare = told ? gearWithoutOrigin(span) : new Set();
+  const span = gearSpan(entries || [], rev.seq);
+  if (!span || span.movedIn) return true;
+  if (span.blind?.seq < rev.seq) return !told || hiddenRow(span.blind);
+  if (!told && (span.forged ??= equipRarityForged(span.all)) < rev.seq) return false;
+  const rows = span.rows.filter((x) => x.seq < rev.seq);
+  const { bare, exits } = span.held ??= gearWithoutOrigin(span.all);
+  const start = holdFrom(holdIndex(entries), rev.seq) === undefined ? undefined : huntIndex(entries).acts.get(dataOf(rev).actionId)?.seq;
+  const left = (id, x, l) => start !== undefined && (exits.get(id) || []).some((y) => (told || y.proven) && (y.out < start
+    ? start < y.back && (x.seq < y.back || (told && x.ts > l.from))
+    : told && y.out < rev.seq));
   return legs.every((l) => {
     const worn = new Map();
     const { life, startWear, stopWear, fillWear } = wearBook();
@@ -4761,6 +4834,10 @@ export function legsGearOk(rev, r, entries, told = false) {
         for (const p of Array.isArray(refs.pieces) ? refs.pieces : []) fillWear(p?.piece, x.ts);
         return;
       }
+      if (x.kind !== 'equip') {
+        for (const [id] of told ? gearTaken(x, dataOf(x), refs) : []) for (const slots of worn.values()) for (const [s, w] of slots) if (w.piece === id) slots.delete(s);
+        return;
+      }
       for (const p of Array.isArray(refs.pieces) ? refs.pieces : [refs]) {
         const off = p?.off ?? refs.off;
         if (off !== undefined) {
@@ -4771,7 +4848,7 @@ export function legsGearOk(rev, r, entries, told = false) {
           if (prev !== p?.piece) stopWear(prev, x.ts);
           if (life.get(p?.piece)?.on === undefined || prev !== p?.piece) startWear(p?.piece, x.ts);
           if (p?.piece != null) for (const slots of worn.values()) for (const [s, w] of slots) if (w.piece === p.piece) slots.delete(s);
-          if (refs.on !== 'hero') (worn.get(refs.on) || worn.set(refs.on, new Map()).get(refs.on)).set(p?.slot, { rarity: p?.rarity, piece: p?.piece, bare: bare.has(p) });
+          if (refs.on !== 'hero') (worn.get(refs.on) || worn.set(refs.on, new Map()).get(refs.on)).set(p?.slot, { rarity: p?.rarity, piece: p?.piece, bare: (told && bare.has(p)) || left(p?.piece, x, l) });
         }
       }
     };
@@ -6312,7 +6389,7 @@ export async function checkProof(p, entries, seq, acct = null) {
   const run = entries.filter((x) => x.seq >= seq && x.seq <= leaf.seqTo);
   if (run.length !== leaf.seqTo - seq + 1) return bad('range');
   const whole = await prefixChain(entries, entries.filter((x) => x.seq <= leaf.seqTo), false);
-  const c = whole.ok ? { ok: true, head: run.at(-1).hash } : await verifyChain(run);
+  const c = whole.ok ? whole : await verifyChain(run);
   if (!c.ok || c.head !== leaf.headHash) return bad('head');
   if ((await leafHash(leaf.acct, leaf.seqFrom, leaf.seqTo, leaf.headHash)) !== leaf.hash) return bad('leaf');
   if (!Array.isArray(p.path) || !(await verifyMerkleProof(leaf.hash, p.path, p.root))) return bad('path');
@@ -6386,6 +6463,24 @@ export function settleArgs(data) {
   return { epoch: u64At(b, 8), root: toHex(b.slice(16, 48)), leafCount: u64At(b, 48), prevHash: toHex(b.slice(56, 88)), hash: toHex(b.slice(88, 120)) };
 }
 
+const SETTLE_DATA_LEN = 120 + 6 * 8;
+
+function settlesOf(tx, programId) {
+  const loaded = tx.meta?.loadedAddresses;
+  const keys = [...(tx.transaction?.message?.accountKeys || []), ...(loaded?.writable || []), ...(loaded?.readonly || [])].map((k) => (typeof k === 'string' ? k : k?.pubkey));
+  const account = (k) => (typeof k === 'number' ? keys[k] : k);
+  const read = (list, inner) => list.filter((x) => (x?.programId ?? keys[x?.programIdIndex]) === programId)
+    .map((x) => ({ args: settleArgs(x.data), x }))
+    .filter(({ args, x }) => args && (!inner || b58decode(x.data).length >= SETTLE_DATA_LEN))
+    .map(({ args, x }) => ({ ...args, inner, settler: account(x.accounts?.[0]), ledgerHead: account(x.accounts?.[2]) }));
+  return [
+    ...read(tx.transaction?.message?.instructions || [], false),
+    ...read(innerListed(tx) ? tx.meta.innerInstructions.flatMap((g) => g.instructions) : [], true),
+  ];
+}
+
+const innerListed = (tx) => Array.isArray(tx.meta?.innerInstructions) && tx.meta.innerInstructions.every((g) => Array.isArray(g?.instructions));
+
 const ago = (ms) => { const m = Math.max(0, Math.round(ms / 60e3)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
 export async function checkAnchor(p, o = {}) {
@@ -6443,8 +6538,10 @@ export async function checkAnchor(p, o = {}) {
     return { status: 'bad', why: 'transaction not found' };
   }
   if (tx.meta?.err) return { status: 'bad', why: 'transaction failed' };
+  if (tx.meta?.err === undefined) return { status: 'fail', why: 'RPC answer without the transaction status' };
   const ins = tx.transaction?.message?.instructions || [];
   let env;
+  let settled = null;
   if (a.mode === 'memo') {
     const memos = ins.filter((x) => x.programId === MEMO_PROGRAM_ID).map((x) => (typeof x.parsed === 'string' ? x.parsed : null));
     const m = memos.map((x) => MEMO_RE.exec(x || '')).find(Boolean);
@@ -6454,18 +6551,26 @@ export async function checkAnchor(p, o = {}) {
     env = m[1];
   } else {
     if (!o.programId) return { status: o.mainnet ? 'missing' : 'unchecked', why: 'no programId to verify settle_epoch' };
-    const all = ins.filter((x) => x.programId === o.programId).map((x) => settleArgs(x.data)).filter(Boolean);
-    const s = all.find((x) => x.epoch === BigInt(p.epoch)) || all[0];
-    if (!s) return { status: 'bad', why: 'no settle_epoch of the game program' };
-    if (s.epoch !== BigInt(p.epoch) || s.root !== p.root || s.leafCount !== BigInt(p.leafCount) || s.prevHash !== p.prevHash || s.hash !== p.hash) {
+    const all = settlesOf(tx, o.programId);
+    if (!all.length && !innerListed(tx)) return { status: 'fail', why: 'RPC answer without the inner instructions' };
+    const own = all.filter((x) => x.epoch === BigInt(p.epoch));
+    settled = own[0] || all[0];
+    if (!settled) return { status: 'bad', why: 'no settle_epoch of the game program' };
+    if (!own.length || own.some((s) => s.root !== p.root || s.leafCount !== BigInt(p.leafCount) || s.prevHash !== p.prevHash || s.hash !== p.hash)) {
       return { status: 'bad', why: 'settle_epoch does not match the epoch' };
+    }
+    if (own.some((s) => s.inner)) {
+      const head = await programAddress(o.programId, utf8('ledger_head'));
+      if (own.some((s) => s.inner && s.ledgerHead !== head)) return { status: 'bad', why: 'settle_epoch does not write the LedgerHead of the game program' };
     }
   }
   const key = o.anchorKey || (a.mode === 'memo' ? o.memoKey : null);
   if (a.mode === 'memo' && !key) return { status: 'unchecked', why: 'no anchoring key to check the Memo signer' };
   if (key) {
-    const k = tx.transaction.message.accountKeys?.[0];
-    if ((typeof k === 'string' ? k : k?.pubkey) !== key) return { status: 'bad', why: 'signed by another key' };
+    const keys = [key].flat();
+    const k = settled?.inner ? settled.settler : tx.transaction.message.accountKeys?.[0];
+    const signer = typeof k === 'string' ? k : k?.pubkey;
+    if (!keys.includes(signer)) return { status: 'bad', why: `signed by another key${keys.length > 1 ? `: ${signer ?? 'none named'}` : ''}` };
   }
   return { status: 'ok', ...(env ? { env } : {}) };
 }

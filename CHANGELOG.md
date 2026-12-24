@@ -6,6 +6,15 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.22.1] - 2026-12-24
+
+### Changed
+
+- **Verifier**: changed `web/js/chainevents.js`, `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/verify/verify.mjs`.
+- **Rules**: changed `web/js/data.js`, `web/js/huntengine.js`.
+- **Repository**: changed `README.md`.
+
 ## [0.1.22] - 2026-12-23
 
 ### Changed

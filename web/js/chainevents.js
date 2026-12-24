@@ -265,12 +265,16 @@ function onCurve(bytes) {
 }
 
 export async function solAuctionAddress(programId, id) {
-  const pid = fromBase58(programId);
-  if (!pid || pid.length !== 32) throw new Error('bad program id');
   const le = new Uint8Array(8);
   for (let i = 0, n = BigInt(id); i < 8; i++, n >>= 8n) le[i] = Number(n & 255n);
+  return programAddress(programId, utf8('sol_auction'), le);
+}
+
+export async function programAddress(programId, ...seeds) {
+  const pid = fromBase58(programId);
+  if (!pid || pid.length !== 32) throw new Error('bad program id');
   for (let bump = 255; bump >= 0; bump--) {
-    const h = await sha256(concat(utf8('sol_auction'), le, Uint8Array.of(bump), pid, utf8('ProgramDerivedAddress')));
+    const h = await sha256(concat(...seeds, Uint8Array.of(bump), pid, utf8('ProgramDerivedAddress')));
     if (!onCurve(h)) return base58(h);
   }
   throw new Error('no program address');

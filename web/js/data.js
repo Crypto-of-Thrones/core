@@ -504,6 +504,7 @@ export const castlePriceDropNotice = (date, at = Date.now()) => (at < CASTLE_PRI
 for (const c of CASTLES) Object.defineProperty(c, 'price', { enumerable: false, configurable: true, get: () => castlePriceAt(c, priceNow()) });
 export const OUTSIDE_REST = 0.5;
 export const castleFarmMult = (c) => 1 + (c ? c.bonus : 0) / 100;
+export const CASTLE_DROP_BOUGHT_BEFORE = Date.UTC(2026, 11, 26, 3, 0);
 export const CASTLE_MERGE = Object.freeze({ from: Object.freeze([0, 1]), to: 2 });
 export const CASTLE_PROMO = Object.freeze({ pct: 50, hours: 168, from: 'wallet' });
 export const BOAT_PROMO = Object.freeze({ pct: 50, hours: 168, from: 'wallet' });

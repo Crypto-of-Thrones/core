@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { verifyChain, verifyEntry, proofChecker, anchorChecker, checkAnchor, priceAnchorCheck, acctOf, PRICE_ANCHOR_WINDOW_MS, PRICE_ANCHOR_SLACK_MS, PUBLIC_IDS_WHY } from '../../web/js/ledgerverify.js';
-import { solTxReader, solWalletOf } from '../../web/js/chainevents.js';
+import { fromBase58, solTxReader, solWalletOf } from '../../web/js/chainevents.js';
 import { SERVER_URL, MAINNET, COT_PROGRAM_ID } from '../../web/js/buildprofile.js';
 import * as PROFILE from '../../web/js/buildprofile.js';
 import { replay, summary } from '../../web/js/descentsim.js';
@@ -33,6 +33,7 @@ export function parseArgs(argv) {
     else if (Object.hasOwn(flags, a)) {
       if (a === '--days' || a === '--from') o.limited = true;
       if (i + 1 >= argv.length) return { error: `${a} needs a value` };
+      if (a === '--anchor-key' && o.anchorKey !== undefined) return { error: '--anchor-key was given twice: put every key in one list, separated by commas' };
       o[flags[a]] = argv[++i];
     } else if (!a.startsWith('--') && !o.pid) o.pid = a;
     else return { error: `unknown argument ${a}` };
@@ -42,6 +43,13 @@ export function parseArgs(argv) {
   if (!o.pid || !PID_RE.test(o.pid)) return { error: 'the account must be its public audit id (32 characters of a-z and 2-7)' };
   if (o.acct !== undefined && !ACCT_RE.test(o.acct)) return { error: '--acct must be 40 hex characters' };
   if (o.bridgeFrom !== undefined && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(o.bridgeFrom)) return { error: '--bridge-from must be a base58 token account address' };
+  if (o.anchorKey !== undefined) {
+    o.anchorKey = o.anchorKey.split(',');
+    const broken = o.anchorKey.find((k) => fromBase58(k)?.length !== 32);
+    if (broken !== undefined) return { error: `--anchor-key must be base58 public keys of 32 bytes, separated by commas with no spaces: "${broken}" is not one` };
+    const twice = o.anchorKey.find((k, i, all) => all.indexOf(k) !== i);
+    if (twice) return { error: `--anchor-key names ${twice} twice` };
+  }
   o.days = Number(o.days);
   if (!Number.isSafeInteger(o.days) || o.days < 1) return { error: '--days must be a positive integer' };
   if (o.from && !/^\d{4}-\d{2}-\d{2}$/.test(o.from)) return { error: '--from must be YYYY-MM-DD' };
@@ -601,7 +609,7 @@ async function run(argv, deps, progress) {
   const o = parseArgs(argv);
   const fetchFn = limitedFetch(deps.fetchFn || ((...a) => globalThis.fetch(...a)), o.rpc, deps.timeoutMs);
   if (o.error) {
-    out(`error: ${o.error}`, ...`usage: node tools/verify/verify.mjs <pid> [--acct ACCT] [--base URL] [--rpc URL] [--anchor-key PUBKEY] [--mainnet] [--program ID] [--known SEQ:HASH] [--from YYYY-MM-DD] [--days N] [--file entries.json] [--context] [--descent-log log.json] [--bridge-from TOKEN_ACCOUNT] [--json]\n  every anchor must be read on chain: a pass that skipped any anchor (no --acct or no --rpc), or read none, exits 3, NOT VERIFIED\n  --mainnet also exits 3 on a hidden entry that moves value, and on any hidden entry when the ledger is not read from ${OFFICIAL_MAINNET_BASE} (a --file, or another --base: its masked kind and value are not bound)\n  a ledger not read from ${OFFICIAL_MAINNET_BASE} is final only when held to its official head: without --mainnet another --base is never final; with --mainnet another --base whose entries end before the official head exits 3, NOT VERIFIED\n  --context reads the public Lottery, World Boss and Vigil records the prizes replay from (required by --mainnet)`.split('\n'));
+    out(`error: ${o.error}`, ...`usage: node tools/verify/verify.mjs <pid> [--acct ACCT] [--base URL] [--rpc URL] [--anchor-key PUBKEY[,PUBKEY...]] [--mainnet] [--program ID] [--known SEQ:HASH] [--from YYYY-MM-DD] [--days N] [--file entries.json] [--context] [--descent-log log.json] [--bridge-from TOKEN_ACCOUNT] [--json]\n  every anchor must be read on chain: a pass that skipped any anchor (no --acct or no --rpc), or read none, exits 3, NOT VERIFIED\n  --mainnet also exits 3 on a hidden entry that moves value, and on any hidden entry when the ledger is not read from ${OFFICIAL_MAINNET_BASE} (a --file, or another --base: its masked kind and value are not bound)\n  a ledger not read from ${OFFICIAL_MAINNET_BASE} is final only when held to its official head: without --mainnet another --base is never final; with --mainnet another --base whose entries end before the official head exits 3, NOT VERIFIED\n  --context reads the public Lottery, World Boss and Vigil records the prizes replay from (required by --mainnet)\n  --anchor-key takes every key that settled the hours read: when the key was replaced, give the old one and the new one, separated by a comma with no spaces`.split('\n'));
     return 2;
   }
   const now = deps.now ?? Date.now();

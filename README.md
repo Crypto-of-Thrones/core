@@ -114,7 +114,7 @@ Useful flags:
 | `--from YYYY-MM-DD`, `--days N` | Limit the time window |
 | `--known SEQ:HASH` | Pin an entry you saved earlier; a rewritten history then fails |
 | `--program ID` | The program id whose ledger head anchors the epochs |
-| `--anchor-key PUBKEY` | The key that must sign the anchoring transactions. A Memo anchor (devnet beta) always needs one: anyone can send a Memo with the right text, so without the game's anchoring key a Memo anchor reads `unchecked` and the run exits 3. A game build passes its own key by itself (the build profile's `MEMO_ANCHOR_KEY`); this repository's profile leaves it out, so give the key here |
+| `--anchor-key PUBKEY[,PUBKEY...]` | The key that must sign the anchoring transactions. When the key that settles the hours was replaced, give the old key and the new one together, separated by a comma with no spaces: an hour signed by either passes, and one signed by a key outside the list fails and names the key seen. An empty, malformed or repeated key is an error (exit 2). A Memo anchor (devnet beta) always needs one: anyone can send a Memo with the right text, so without the game's anchoring key a Memo anchor reads `unchecked` and the run exits 3. A game build passes its own key by itself (the build profile's `MEMO_ANCHOR_KEY`); this repository's profile leaves it out, so give the key here |
 | `--bridge-from TOKEN_ACCOUNT` | Pin the token account a bridge withdrawal (`refs.bridge`) must be paid from. Without it, a payout that matches the withdrawal (net, wallet, memo, game mint, one sender) only shows that someone paid it, not that the game did: the row stays `WAIT` (why `bridgePin`) and the run is never final. Closing a bridge withdrawal for good needs a run pinned by the team to the game's payout account; this repository does not publish that account |
 | `--context` | Read the public record a collective prize replays from (the Lottery day, the World Boss event, the Vigil fight), as the Statement does; required by `--mainnet` for those prizes |
 | `--rules-ref COMMIT` | The commit of the rule code you are running (see below) |
@@ -244,6 +244,9 @@ part (its row says which part is not provable) counts under `norule` too, never 
 `credits` reason says how many do, the total and the largest one. The amount is what each entry adds
 to a balance: what it takes from another balance is not deducted, so a move between two balances of
 the account counts in full.
+
+The amount of a meal is not checked: a meal, a level up or another entry that sets the energy of a
+mercenary explains any rise in it between two parts of a hunt, whatever its size.
 
 To build the on-chain program reproducibly (needs Docker and Rust):
 

@@ -380,24 +380,30 @@ export function schoolRows(schoolBy, legs, mult, warShare) {
 
 export const schoolSum = (rows, k) => (Array.isArray(rows) ? rows.reduce((s, r) => s + (r?.[k] || 0), 0) : 0);
 
-export function legEnergyBreaks(legs, eps = 0) {
+export function legEnergyBreaks(legs, left = new Map()) {
   const out = [];
   if (!Array.isArray(legs)) return out;
-  for (let i = 0; i + 1 < legs.length; i++) {
-    const a = legs[i];
-    const b = legs[i + 1];
-    if (!a || !b || a.to !== b.from || !Array.isArray(a.heroes) || !Array.isArray(b.heroes)) continue;
-    const list = a.heroes.map((h) => ({ ...h }));
-    try {
-      runLeg(a, list);
-    } catch {
-      continue;
+  for (const [i, b] of legs.entries()) {
+    if (i && legs[i - 1]?.to !== b?.from) left.clear();
+    if (!b || !Array.isArray(b.heroes)) continue;
+    for (const h of b.heroes) {
+      const was = left.get(h?.id);
+      if (was && was.energy !== h.energy && !(Math.abs(was.energy - h.energy) <= was.eps)) out.push({ leg: i, id: h.id, at: b.from, since: was.at, eps: was.eps });
     }
-    const end = new Map(list.map((h) => [h.id, h.energy]));
-    const same = (x, y) => x === y || (eps > 0 && Math.abs(x - y) <= eps);
-    for (const h of b.heroes) if (h && end.has(h.id) && !same(end.get(h.id), h.energy)) out.push({ leg: i + 1, id: h.id, at: b.from });
+    if (i + 1 < legs.length) legEnergyAfter(b, left);
   }
   return out;
+}
+
+export function legEnergyAfter(leg, left, eps = 0) {
+  const list = leg.heroes.map((h) => ({ ...h }));
+  try {
+    runLeg(leg, list);
+  } catch {
+    for (const h of list) left.delete(h.id);
+    return;
+  }
+  for (const h of list) left.set(h.id, { energy: h.energy, at: leg.to, eps });
 }
 
 function legsWhy(refs) {
