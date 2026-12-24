@@ -147,10 +147,21 @@ pub struct Config {
 
     pub total_sol_paid: u64,
 
-    pub reserved: [u8; 128],
+
+
+
+
+
+
+    pub voucher_two_of_three: bool,
+
+    pub voucher_signers: [Pubkey; 3],
+
+    pub reserved: [u8; 31],
 }
 
 impl Config {
+
 
 
 
@@ -216,6 +227,17 @@ impl Config {
             self.treasury_sol,
         ] {
             require!(key != Pubkey::default(), CotError::ZeroKey);
+        }
+
+
+
+        let [a, b, c] = self.voucher_signers;
+        if self.voucher_two_of_three || self.voucher_signers != [Pubkey::default(); 3] {
+            require!(
+                [a, b, c].iter().all(|k| *k != Pubkey::default()),
+                CotError::ZeroKey
+            );
+            require!(a != b && a != c && b != c, CotError::VoucherSignersNotDistinct);
         }
         Ok(())
     }

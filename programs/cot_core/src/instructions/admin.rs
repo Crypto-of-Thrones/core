@@ -12,7 +12,7 @@ use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 use super::initialize::config_snapshot;
 use crate::constants::*;
 use crate::errors::CotError;
-use crate::events::{AdminAccepted, PauseChanged};
+use crate::events::{AdminAccepted, PauseChanged, VoucherSignersUpdated};
 use crate::state::{ClaimTax, Config, FeeSplit};
 
 
@@ -139,6 +139,43 @@ pub fn update_config_handler(ctx: Context<UpdateConfig>, p: UpdateConfigParams) 
 
     config.validate()?;
     emit!(config_snapshot(config, false));
+    Ok(())
+}
+
+
+
+
+
+#[derive(Accounts)]
+pub struct SetVoucherSigners<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [CONFIG_SEED],
+        bump = config.bump,
+        has_one = admin @ CotError::NotAdmin,
+    )]
+    pub config: Account<'info, Config>,
+}
+
+
+
+
+
+
+
+pub fn set_voucher_signers_handler(ctx: Context<SetVoucherSigners>, signers: [Pubkey; 3], enabled: bool) -> Result<()> {
+    let config = &mut ctx.accounts.config;
+    config.voucher_signers = signers;
+    config.voucher_two_of_three = enabled;
+    config.validate()?;
+    emit!(VoucherSignersUpdated {
+        admin: ctx.accounts.admin.key(),
+        enabled,
+        signers,
+        ts: Clock::get()?.unix_timestamp,
+    });
     Ok(())
 }
 

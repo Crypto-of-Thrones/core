@@ -434,17 +434,39 @@ impl Env {
         )
     }
 
-
-
-    fn claim_ixs(&self, p: &Player, amount: u64, nonce: u64) -> [Instruction; 2] {
-        let v = ClaimVoucher {
+    fn voucher(&self, amount: u64, nonce: u64) -> ClaimVoucher {
+        ClaimVoucher {
             amount,
             fee: amount * 3 / 100,
             lots_hash: [0x11; 32],
             ledger_ref: [0x22; 32],
             nonce,
             expiry: self.now() + 300,
-        };
+        }
+    }
+
+
+
+    fn cancel_ixs(&self, p: &Player, amount: u64, nonce: u64) -> [Instruction; 2] {
+        let [ed, _] = self.claim_ixs(p, amount, nonce);
+        let cancel = ix(
+            cot_core::accounts::CancelNonce {
+                settler: pk_of(&self.settler),
+                config: self.config,
+                wallet: pk_of(&p.kp),
+                player_state: p.state,
+                system_program: pk(SYSTEM_PROGRAM),
+                instructions_sysvar: pk(INSTRUCTIONS_SYSVAR),
+            },
+            cot_core::instruction::CancelNonce { voucher: self.voucher(amount, nonce) },
+        );
+        [ed, cancel]
+    }
+
+
+
+    fn claim_ixs(&self, p: &Player, amount: u64, nonce: u64) -> [Instruction; 2] {
+        let v = self.voucher(amount, nonce);
         let msg = build_message_v4(&cot_core::ID, &pk_of(&p.kp), &v, MAX_CLAIM_LOTS as u8);
         let mut data = vec![1u8, 0u8];
         for o in [48u16, u16::MAX, 16, u16::MAX, 112, msg.len() as u16, u16::MAX] {
@@ -553,6 +575,45 @@ fn compute_units_stay_within_the_default_budget() {
 
 
     let settler = env.settler.insecure_clone();
+    let cancel = env.cancel_ixs(&c, 500 * ONE, 3);
+    env.warp(300 + MAX_VOUCHER_TTL_SECS + 1);
+    rows.push(env.measure("cancel_nonce", &cancel, &settler));
+
+
+
+    let admin = env.admin.insecure_clone();
+    let keys = [31u8, 32, 33].map(|n| SigningKey::from_bytes(&[n; 32]));
+    let signers = keys.each_ref().map(|k| Pubkey::new_from_array(k.verifying_key().to_bytes()));
+    let i = ix(
+        cot_core::accounts::SetVoucherSigners { admin: pk_of(&admin), config: env.config },
+        cot_core::instruction::SetVoucherSigners { signers, enabled: true },
+    );
+    rows.push(env.measure("set_voucher_signers", &[i], &admin));
+    env.warp(86_400);
+    let two_signatures = |ed: &mut Instruction| {
+        let msg = ed.data.split_off(112);
+        let mut data = vec![2u8, 0u8];
+        for key_at in [30u16, 126] {
+            for o in [key_at + 32, u16::MAX, key_at, u16::MAX, 222, msg.len() as u16, u16::MAX] {
+                data.extend_from_slice(&o.to_le_bytes());
+            }
+        }
+        for k in &keys[1..] {
+            data.extend_from_slice(&k.verifying_key().to_bytes());
+            data.extend_from_slice(&k.sign(&msg).to_bytes());
+        }
+        data.extend_from_slice(&msg);
+        ed.data = data;
+    };
+    let mut third = env.claim_ixs(&c, 500 * ONE, 4);
+    two_signatures(&mut third[0]);
+    rows.push(env.measure("claim_with_voucher V4 (two of three keys)", &third, &ckp));
+    let mut cancel = env.cancel_ixs(&c, 500 * ONE, 5);
+    two_signatures(&mut cancel[0]);
+    env.warp(300 + MAX_VOUCHER_TTL_SECS + 1);
+    rows.push(env.measure("cancel_nonce (two of three keys)", &cancel, &settler));
+
+
     let e0 = (env.now() / LEDGER_EPOCH_SECS) as u64 - 1 - (MAX_SETTLE_GAP_EPOCHS + 2);
     let i = env.settle_ix(e0, LEDGER_GENESIS, six_moves());
     rows.push(env.measure("settle_epoch (first epoch, 6 moves)", &[i], &settler));

@@ -19,12 +19,18 @@
 
 
 
+
+
+
+
+
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::Instruction;
 use solana_instructions_sysvar::{load_current_index_checked, load_instruction_at_checked};
 
 use crate::constants::{VOUCHER_DOMAIN_V4, VOUCHER_MESSAGE_LEN_V4};
 use crate::errors::CotError;
+use crate::state::Config;
 
 
 
@@ -36,6 +42,14 @@ pub const ED25519_SIGNATURE_LEN: usize = 64;
 pub const CANONICAL_PUBKEY_OFFSET: usize = ED25519_DATA_START;
 pub const CANONICAL_SIGNATURE_OFFSET: usize = CANONICAL_PUBKEY_OFFSET + ED25519_PUBKEY_LEN;
 pub const CANONICAL_MESSAGE_OFFSET: usize = CANONICAL_SIGNATURE_OFFSET + ED25519_SIGNATURE_LEN;
+
+
+
+
+
+pub const TWO_SIG_DATA_START: usize = ED25519_OFFSETS_START + 2 * ED25519_OFFSETS_LEN;
+pub const TWO_SIG_ENTRY_LEN: usize = ED25519_PUBKEY_LEN + ED25519_SIGNATURE_LEN;
+pub const TWO_SIG_MESSAGE_OFFSET: usize = TWO_SIG_DATA_START + 2 * TWO_SIG_ENTRY_LEN;
 
 
 pub const SAME_INSTRUCTION: u16 = u16::MAX;
@@ -139,15 +153,25 @@ pub fn check_voucher_instruction(
 
 
 
+
+
+
 pub fn verify_voucher(
     instructions_sysvar: &AccountInfo,
-    expected_signer: &Pubkey,
+    config: &Config,
     program_id: &Pubkey,
     player: &Pubkey,
     v: &ClaimVoucher,
 ) -> Result<u8> {
     let ix = previous_instruction(instructions_sysvar)?;
-    check_voucher_instruction(&ix, expected_signer, program_id, player, v)
+    if !config.voucher_two_of_three {
+        return check_voucher_instruction(&ix, &config.voucher_signer, program_id, player, v);
+    }
+
+    let lots = ix.data.last().copied().unwrap_or_default();
+    let message = build_message_v4(program_id, player, v, lots);
+    check_two_signature_instruction(&ix, &config.voucher_signers, &message)?;
+    Ok(lots)
 }
 
 fn read_u16(data: &[u8], at: usize) -> Result<u16> {
@@ -230,6 +254,76 @@ pub fn check_ed25519_instruction(
     let msg_bytes = &data[CANONICAL_MESSAGE_OFFSET..CANONICAL_MESSAGE_OFFSET + message_len];
     require!(
         msg_bytes == expected_message,
+        CotError::VoucherMessageMismatch
+    );
+    Ok(())
+}
+
+
+
+
+
+
+
+pub fn check_two_signature_instruction(
+    ix: &Instruction,
+    signers: &[Pubkey; 3],
+    expected_message: &[u8],
+) -> Result<()> {
+
+    require_keys_eq!(
+        ix.program_id,
+        solana_sdk_ids::ed25519_program::ID,
+        CotError::MissingEd25519Instruction
+    );
+    require!(ix.accounts.is_empty(), CotError::MalformedEd25519Instruction);
+
+
+    let data = &ix.data;
+    require!(
+        data.len() == TWO_SIG_MESSAGE_OFFSET + expected_message.len(),
+        CotError::MalformedEd25519Instruction
+    );
+    require!(data[0] == 2, CotError::WrongSignatureCount);
+    require!(data[1] == 0, CotError::MalformedEd25519Instruction);
+
+    let mut previous_slot = None;
+    for n in 0..2 {
+        let offsets = ED25519_OFFSETS_START + n * ED25519_OFFSETS_LEN;
+        let key_at = TWO_SIG_DATA_START + n * TWO_SIG_ENTRY_LEN;
+
+
+        for index_field in [2, 6, 12] {
+            require!(
+                read_u16(data, offsets + index_field)? == SAME_INSTRUCTION,
+                CotError::Ed25519CrossInstructionReference
+            );
+        }
+
+        for (field, expected) in [
+            (0, key_at + ED25519_PUBKEY_LEN),
+            (4, key_at),
+            (8, TWO_SIG_MESSAGE_OFFSET),
+            (10, expected_message.len()),
+        ] {
+            require!(
+                read_u16(data, offsets + field)? as usize == expected,
+                CotError::MalformedEd25519Instruction
+            );
+        }
+
+
+
+        let key = &data[key_at..key_at + ED25519_PUBKEY_LEN];
+        let slot = signers.iter().position(|s| s.as_ref() == key);
+        require!(slot.is_some(), CotError::WrongVoucherSigner);
+        require!(slot > previous_slot, CotError::VoucherSignerOrder);
+        previous_slot = slot;
+    }
+
+
+    require!(
+        &data[TWO_SIG_MESSAGE_OFFSET..] == expected_message,
         CotError::VoucherMessageMismatch
     );
     Ok(())

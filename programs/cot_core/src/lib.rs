@@ -226,4 +226,10 @@ pub mod cot_core {
     pub fn cancel_sol_auction(ctx: Context<CancelSolAuction>) -> Result<()> {
         cancel_sol_auction_handler(ctx)
     }
+
+
+
+    pub fn set_voucher_signers(ctx: Context<SetVoucherSigners>, signers: [Pubkey; 3], enabled: bool) -> Result<()> {
+        set_voucher_signers_handler(ctx, signers, enabled)
+    }
 }

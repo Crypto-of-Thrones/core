@@ -88,6 +88,9 @@
 
 
 
+
+
+
 use anchor_lang::prelude::*;
 
 use crate::constants::*;
@@ -155,7 +158,7 @@ pub fn cancel_nonce_handler(ctx: Context<CancelNonce>, voucher: ClaimVoucher) ->
     let wallet = ctx.accounts.wallet.key();
     verify_voucher(
         &ctx.accounts.instructions_sysvar.to_account_info(),
-        &ctx.accounts.config.voucher_signer,
+        &ctx.accounts.config,
         ctx.program_id,
         &wallet,
         &v,

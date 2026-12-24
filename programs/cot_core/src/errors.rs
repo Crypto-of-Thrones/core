@@ -178,4 +178,10 @@ pub enum CotError {
 
     #[msg("A settlement cap is below the use its window still holds")]
     SettleCapBelowWindowUse,
+
+
+    #[msg("The three voucher keys must be different")]
+    VoucherSignersNotDistinct,
+    #[msg("Voucher needs two different configured keys, in the order of the config")]
+    VoucherSignerOrder,
 }

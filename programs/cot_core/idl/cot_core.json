@@ -1385,6 +1385,62 @@
       ]
     },
     {
+      "name": "set_voucher_signers",
+      "discriminator": [
+        68,
+        163,
+        98,
+        202,
+        70,
+        170,
+        112,
+        222
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "signers",
+          "type": {
+            "array": [
+              "pubkey",
+              3
+            ]
+          }
+        },
+        {
+          "name": "enabled",
+          "type": "bool"
+        }
+      ]
+    },
+    {
       "name": "settle_epoch",
       "discriminator": [
         148,
@@ -2298,6 +2354,19 @@
         195,
         50
       ]
+    },
+    {
+      "name": "VoucherSignersUpdated",
+      "discriminator": [
+        205,
+        168,
+        2,
+        144,
+        140,
+        217,
+        202,
+        250
+      ]
     }
   ],
   "errors": [
@@ -2655,6 +2724,16 @@
       "code": 6070,
       "name": "SettleCapBelowWindowUse",
       "msg": "A settlement cap is below the use its window still holds"
+    },
+    {
+      "code": 6071,
+      "name": "VoucherSignersNotDistinct",
+      "msg": "The three voucher keys must be different"
+    },
+    {
+      "code": 6072,
+      "name": "VoucherSignerOrder",
+      "msg": "Voucher needs two different configured keys, in the order of the config"
     }
   ],
   "types": [
@@ -2949,11 +3028,24 @@
             "type": "u64"
           },
           {
+            "name": "voucher_two_of_three",
+            "type": "bool"
+          },
+          {
+            "name": "voucher_signers",
+            "type": {
+              "array": [
+                "pubkey",
+                3
+              ]
+            }
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                128
+                31
               ]
             }
           }
@@ -4253,6 +4345,35 @@
           {
             "name": "amount",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "VoucherSignersUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "enabled",
+            "type": "bool"
+          },
+          {
+            "name": "signers",
+            "type": {
+              "array": [
+                "pubkey",
+                3
+              ]
+            }
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }

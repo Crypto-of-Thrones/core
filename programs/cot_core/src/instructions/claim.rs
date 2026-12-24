@@ -127,7 +127,7 @@ pub fn claim_with_voucher_handler(ctx: Context<ClaimWithVoucher>, voucher: Claim
 
     let lots = verify_voucher(
         &ctx.accounts.instructions_sysvar.to_account_info(),
-        &config.voucher_signer,
+        config,
         ctx.program_id,
         &player,
         &v,

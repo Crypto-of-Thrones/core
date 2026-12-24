@@ -196,6 +196,17 @@ pub struct LedgerReanchored {
 
 
 
+#[event]
+pub struct VoucherSignersUpdated {
+    pub admin: Pubkey,
+    pub enabled: bool,
+    pub signers: [Pubkey; 3],
+    pub ts: i64,
+}
+
+
+
+
 
 
 

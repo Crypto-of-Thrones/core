@@ -21,7 +21,11 @@
 mod mainnet_like;
 
 use anchor_lang::prelude::Pubkey;
-use anchor_lang::{AccountDeserialize, AnchorDeserialize, Discriminator, InstructionData, Space, ToAccountMetas};
+use anchor_lang::solana_program::instruction::Instruction as CoreInstruction;
+use anchor_lang::{
+    AccountDeserialize, AccountSerialize, AnchorDeserialize, AnchorSerialize, Discriminator, InitSpace, InstructionData, Space,
+    ToAccountMetas,
+};
 use ed25519_dalek::{Signer as DalekSigner, SigningKey};
 use litesvm::LiteSVM;
 use solana_account::Account;
@@ -33,13 +37,14 @@ use solana_signer::Signer;
 use solana_transaction::Transaction;
 
 use cot_core::constants::*;
+use cot_core::errors::CotError;
 use cot_core::events::{
     Claimed, ConfigUpdated, EpochSettled, LedgerReanchored, NonceCancelled, PlayerRegistered, SettleCapsUpdated, SolPaid,
-    Spent,
+    Spent, VoucherSignersUpdated,
 };
 use cot_core::instructions::settle::{epoch_hash, SettleEpochArgs};
 use cot_core::state::{ClaimTax, Config, FeeSplit, LedgerHead, PlayerState, SettleAmounts};
-use cot_core::voucher::{build_message_v4, ClaimVoucher};
+use cot_core::voucher::{build_message_v4, check_two_signature_instruction, ClaimVoucher};
 
 const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const SYSTEM_PROGRAM: &str = "11111111111111111111111111111111";
@@ -3227,6 +3232,803 @@ fn reanchor_arguments_end_with_prev_hash() {
 
 
 
+fn voucher_keys() -> [SigningKey; 3] {
+    [31u8, 32, 33].map(|n| SigningKey::from_bytes(&[n; 32]))
+}
+
+fn signer_of(k: &SigningKey) -> Pubkey {
+    Pubkey::new_from_array(k.verifying_key().to_bytes())
+}
+
+fn voucher_signers() -> [Pubkey; 3] {
+    voucher_keys().each_ref().map(signer_of)
+}
+
+
+
+fn two_sig_ix(first: &SigningKey, second: &SigningKey, msg: &[u8]) -> Instruction {
+    let mut data = vec![2u8, 0u8];
+    for key_at in [30u16, 126] {
+        for v in [key_at + 32, u16::MAX, key_at, u16::MAX, 222, msg.len() as u16, u16::MAX] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    for k in [first, second] {
+        data.extend_from_slice(&k.verifying_key().to_bytes());
+        data.extend_from_slice(&k.sign(msg).to_bytes());
+    }
+    data.extend_from_slice(msg);
+    Instruction { program_id: addr(ED25519_PROGRAM), accounts: vec![], data }
+}
+
+impl Env {
+    fn set_voucher_signers(&mut self, by: &Keypair, signers: [Pubkey; 3], enabled: bool) -> Result<Vec<String>, String> {
+        let i = ix(
+            cot_core::accounts::SetVoucherSigners { admin: pk_of(by), config: self.config },
+            cot_core::instruction::SetVoucherSigners { signers, enabled },
+        );
+        self.send_logs(&[i], by, &[])
+    }
+
+
+    fn ready_two_of_three() -> Env {
+        let mut env = Env::ready();
+        let admin = env.admin.insecure_clone();
+        env.set_voucher_signers(&admin, voucher_signers(), true).expect("mode on");
+        env
+    }
+
+
+    fn message(p: &Player, v: &ClaimVoucher) -> [u8; VOUCHER_MESSAGE_LEN_V4] {
+        build_message_v4(&cot_core::ID, &pk_of(&p.kp), v, LOTS)
+    }
+
+
+    fn claim_after(&mut self, p: &Player, ed: Instruction, v: ClaimVoucher) -> Result<Vec<String>, String> {
+        let ixs = [ed, self.claim_ix(p, v)];
+        let kp = p.kp.insecure_clone();
+        self.send_logs(&ixs, &kp, &[])
+    }
+
+
+    fn claim_two(&mut self, p: &Player, a: usize, b: usize, v: ClaimVoucher) -> Result<Vec<String>, String> {
+        let k = voucher_keys();
+        self.claim_after(p, two_sig_ix(&k[a], &k[b], &Env::message(p, &v)), v)
+    }
+
+
+
+    fn still_pays(&mut self, p: &Player, v: ClaimVoucher) {
+        let ps: PlayerState = read(&self.svm, &p.state);
+        assert_eq!((ps.last_nonce, ps.total_claimed), (0, 0));
+        self.claim_two(p, 0, 1, v).expect("the good voucher still pays");
+    }
+}
+
+#[test]
+fn voucher_signers_are_set_by_the_admin_only_and_must_be_three_different_keys() {
+    let mut env = Env::ready();
+    let admin = env.admin.insecure_clone();
+    let [a, b, c] = voucher_signers();
+    let zero = Pubkey::default();
+    let untouched = env.raw(&[env.config]);
+
+    for k in [env.guardian.insecure_clone(), env.settler.insecure_clone(), env.deployer.insecure_clone()] {
+        for enabled in [true, false] {
+            expect_err(env.set_voucher_signers(&k, [a, b, c], enabled), "NotAdmin");
+        }
+    }
+    expect_err(env.set_voucher_signers(&admin, [zero; 3], true), "ZeroKey");
+    for enabled in [true, false] {
+        for bad in [[zero, b, c], [a, zero, c], [a, b, zero]] {
+            expect_err(env.set_voucher_signers(&admin, bad, enabled), "ZeroKey");
+        }
+        for bad in [[a, a, c], [a, b, a], [a, b, b]] {
+            expect_err(env.set_voucher_signers(&admin, bad, enabled), "VoucherSignersNotDistinct");
+        }
+    }
+    assert_eq!(env.raw(&[env.config]), untouched);
+
+
+    for (signers, enabled) in [([a, b, c], false), ([a, b, c], true), ([c, b, a], true), ([zero; 3], false)] {
+        let logs = env.set_voucher_signers(&admin, signers, enabled).unwrap();
+        let ev = events::<VoucherSignersUpdated>(&logs);
+        assert_eq!(ev.len(), 1);
+        assert_eq!((ev[0].admin, ev[0].enabled, ev[0].signers, ev[0].ts), (pk_of(&admin), enabled, signers, env.now()));
+        let cfg: Config = read(&env.svm, &env.config);
+        assert_eq!((cfg.voucher_two_of_three, cfg.voucher_signers), (enabled, signers));
+    }
+
+    assert_eq!(env.raw(&[env.config]), untouched);
+}
+
+#[test]
+fn mode_off_takes_only_the_single_signature() {
+    let mut env = Env::ready();
+    let admin = env.admin.insecure_clone();
+    let p = env.new_player();
+    let single = env.voucher_key.clone();
+    let [k0, k1, _] = voucher_keys();
+
+    for nonce in [1, 2] {
+        let v = env.voucher(10 * ONE, nonce);
+        let msg = Env::message(&p, &v);
+        for (x, y) in [(&k0, &k1), (&single, &k0)] {
+            expect_err(env.claim_after(&p, two_sig_ix(x, y, &msg), v), "MalformedEd25519Instruction");
+        }
+        expect_err(env.claim_after(&p, Env::ed25519_ix(&k0, &msg), v), "WrongVoucherSigner");
+        env.claim_with(&p, v).expect("single signature");
+        env.set_voucher_signers(&admin, voucher_signers(), false).unwrap();
+        env.warp(86_400);
+    }
+}
+
+#[test]
+fn any_two_of_the_three_keys_pay_a_claim_and_a_cancellation() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let settler = env.settler.insecure_clone();
+    let wallet = pk_of(&p.kp);
+    let k = voucher_keys();
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        let v = env.voucher(10 * ONE, env.next_nonce(&p));
+        let before = token_amount(&env.svm, &p.token);
+        let logs = env.claim_two(&p, a, b, v).expect("claim");
+        assert_eq!(events::<Claimed>(&logs).len(), 1);
+        assert_eq!(token_amount(&env.svm, &p.token), before + v.amount - v.fee);
+
+        let v = env.voucher(10 * ONE, env.next_nonce(&p));
+        env.warp(CANCEL_WAIT);
+        let msg = Env::message(&p, &v);
+        let cancel = ix(env.cancel_accounts(&pk_of(&settler), &wallet), cot_core::instruction::CancelNonce { voucher: v });
+
+        for (ed, e) in [
+            (Env::ed25519_ix(&k[a], &msg), "MalformedEd25519Instruction"),
+            (two_sig_ix(&k[a], &k[a], &msg), "VoucherSignerOrder"),
+            (two_sig_ix(&k[a], &env.voucher_key, &msg), "WrongVoucherSigner"),
+        ] {
+            expect_err(env.send(&[ed, cancel.clone()], &settler, &[]), e);
+        }
+        env.send(&[two_sig_ix(&k[a], &k[b], &msg), cancel], &settler, &[]).expect("cancel");
+        env.warp(86_400);
+    }
+}
+
+#[test]
+fn two_of_three_refuses_a_single_signature() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    let msg = Env::message(&p, &v);
+    let [k0, k1, k2] = voucher_keys();
+    for k in [env.voucher_key.clone(), k0, k1, k2] {
+        expect_err(env.claim_after(&p, Env::ed25519_ix(&k, &msg), v), "MalformedEd25519Instruction");
+    }
+    expect_err(env.claim_after(&p, env.claim_ix(&p, v), v), "MissingEd25519Instruction");
+    env.still_pays(&p, v);
+}
+
+#[test]
+fn two_of_three_refuses_the_same_key_twice() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    for slot in 0..3 {
+        expect_err(env.claim_two(&p, slot, slot, v), "VoucherSignerOrder");
+    }
+    env.still_pays(&p, v);
+}
+
+#[test]
+fn two_of_three_refuses_a_key_that_is_not_configured() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    let msg = Env::message(&p, &v);
+    let [k0, _, k2] = voucher_keys();
+
+    for out in [SigningKey::from_bytes(&[9u8; 32]), env.voucher_key.clone()] {
+        for (x, y) in [(&out, &k2), (&k0, &out)] {
+            expect_err(env.claim_after(&p, two_sig_ix(x, y, &msg), v), "WrongVoucherSigner");
+        }
+    }
+    env.still_pays(&p, v);
+}
+
+#[test]
+fn two_of_three_refuses_the_keys_out_of_order() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    for (a, b) in [(1, 0), (2, 0), (2, 1)] {
+        expect_err(env.claim_two(&p, a, b, v), "VoucherSignerOrder");
+    }
+    env.still_pays(&p, v);
+}
+
+#[test]
+fn two_of_three_refuses_two_different_messages() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    let msg = Env::message(&p, &v);
+    let other = Env::message(&p, &ClaimVoucher { nonce: 2, ..v });
+    let [k0, k1, _] = voucher_keys();
+
+
+
+    let mut ed = two_sig_ix(&k0, &k1, &msg);
+    ed.data[158..222].copy_from_slice(&k1.sign(&other).to_bytes());
+    expect_err(env.claim_after(&p, ed, v), "InstructionError(0,");
+
+
+
+    for (first, second) in [(&other, &msg), (&msg, &other)] {
+        let mut ed = two_sig_ix(&k0, &k1, first);
+        ed.data[158..222].copy_from_slice(&k1.sign(second).to_bytes());
+        ed.data[24..26].copy_from_slice(&(222 + msg.len() as u16).to_le_bytes());
+        ed.data.extend_from_slice(second);
+        expect_err(env.claim_after(&p, ed, v), "MalformedEd25519Instruction");
+    }
+    let claim = env.claim_ix(&p, v);
+    let mut ed = two_sig_ix(&k0, &k1, &msg);
+    ed.data[158..222].copy_from_slice(&k1.sign(&claim.data).to_bytes());
+
+    for (at, value) in [(24, 0u16), (26, claim.data.len() as u16), (28, 1)] {
+        ed.data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    expect_err(env.claim_after(&p, ed, v), "Ed25519CrossInstructionReference");
+    env.still_pays(&p, v);
+}
+
+#[test]
+fn two_of_three_refuses_the_ed25519_instruction_of_another_voucher() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let q = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    let [k0, k1, _] = voucher_keys();
+    for signed in [
+        ClaimVoucher { amount: v.amount - 1, ..v },
+        ClaimVoucher { fee: v.fee + 1, ..v },
+        ClaimVoucher { lots_hash: [0x33; 32], ..v },
+        ClaimVoucher { ledger_ref: [0x44; 32], ..v },
+        ClaimVoucher { nonce: 2, ..v },
+        ClaimVoucher { expiry: v.expiry - 1, ..v },
+    ] {
+        let ed = two_sig_ix(&k0, &k1, &Env::message(&p, &signed));
+        expect_err(env.claim_after(&p, ed, v), "VoucherMessageMismatch");
+    }
+
+    let ed = two_sig_ix(&k0, &k1, &Env::message(&q, &v));
+    expect_err(env.claim_after(&p, ed, v), "VoucherMessageMismatch");
+
+    let good = two_sig_ix(&k0, &k1, &Env::message(&p, &v));
+    let mut limit = vec![2u8];
+    limit.extend_from_slice(&200_000u32.to_le_bytes());
+    let between = Instruction {
+        program_id: addr("ComputeBudget111111111111111111111111111111"),
+        accounts: vec![],
+        data: limit,
+    };
+    let kp = p.kp.insecure_clone();
+    let ixs = [good, between, env.claim_ix(&p, v)];
+    expect_err(env.send(&ixs, &kp, &[]), "MissingEd25519Instruction");
+    env.still_pays(&p, v);
+}
+
+#[test]
+fn two_of_three_refuses_each_changed_instruction_index() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    let msg = Env::message(&p, &v);
+    let [k0, k1, _] = voucher_keys();
+
+
+    for at in [4usize, 8, 14, 18, 22, 28] {
+        let mut ed = two_sig_ix(&k0, &k1, &msg);
+        ed.data[at..at + 2].copy_from_slice(&0u16.to_le_bytes());
+        expect_err(env.claim_after(&p, ed, v), "Ed25519CrossInstructionReference");
+    }
+    env.still_pays(&p, v);
+}
+
+#[test]
+fn two_of_three_refuses_a_replayed_nonce() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 5);
+    env.claim_two(&p, 0, 1, v).unwrap();
+
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        expect_err(env.claim_two(&p, a, b, v), "NonceNotIncreasing");
+    }
+    env.warp(86_400);
+    for nonce in [4, 5] {
+        let again = env.voucher(10 * ONE, nonce);
+        expect_err(env.claim_two(&p, 0, 1, again), "NonceNotIncreasing");
+    }
+}
+
+#[test]
+fn two_of_three_refuses_an_expired_voucher() {
+    let mut env = Env::ready_two_of_three();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    let far = ClaimVoucher { expiry: env.now() + MAX_TTL + 1, ..v };
+    expect_err(env.claim_two(&p, 0, 1, far), "VoucherExpiryTooFar");
+    env.warp(301);
+    expect_err(env.claim_two(&p, 0, 1, v), "VoucherExpired");
+    let fresh = env.voucher(10 * ONE, 1);
+    env.still_pays(&p, fresh);
+}
+
+
+#[test]
+fn two_of_three_keeps_the_withdrawal_rules() {
+    let mut env = Env::ready_two_of_three();
+    let (admin, guardian) = (env.admin.insecure_clone(), env.guardian.insecure_clone());
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    for (bad, e) in [
+        (ClaimVoucher { amount: ONE - 1, fee: 0, ..v }, "ClaimBelowMinimum"),
+        (ClaimVoucher { lots_hash: [0; 32], ..v }, "MissingLotsHash"),
+        (ClaimVoucher { fee: v.amount / 5, ..v }, "ClaimFeeAboveMax"),
+        (ClaimVoucher { fee: 0, ..v }, "ClaimFeeBelowFloor"),
+        (ClaimVoucher { amount: 1_001 * ONE, fee: 1_001 * ONE * 3 / 100, ..v }, "DailyCapExceeded"),
+    ] {
+        expect_err(env.claim_two(&p, 0, 1, bad), e);
+    }
+    let [k0, k1, _] = voucher_keys();
+    let nine = build_message_v4(&cot_core::ID, &pk_of(&p.kp), &v, LOTS + 1);
+    expect_err(env.claim_after(&p, two_sig_ix(&k0, &k1, &nine), v), "InvalidLotCount");
+    env.pause(&guardian).unwrap();
+    expect_err(env.claim_two(&p, 0, 1, v), "Paused");
+    env.unpause(&admin).unwrap();
+    env.still_pays(&p, v);
+    let next = env.voucher(10 * ONE, 2);
+    expect_err(env.claim_two(&p, 0, 1, next), "ClaimCooldownActive");
+}
+
+
+
+#[test]
+fn key_and_switch_changes_act_at_once() {
+    let mut env = Env::ready_two_of_three();
+    let admin = env.admin.insecure_clone();
+    let p = env.new_player();
+    let v = env.voucher(10 * ONE, 1);
+    let [_, k1, k2] = voucher_signers();
+
+    let single = cot_core::UpdateConfigParams { voucher_signer: Some(k1), ..Default::default() };
+    env.update_config(&admin, single).unwrap();
+    let cfg: Config = read(&env.svm, &env.config);
+    assert_eq!((cfg.voucher_two_of_three, cfg.voucher_signers), (true, voucher_signers()));
+    let msg = Env::message(&p, &v);
+    let one = Env::ed25519_ix(&voucher_keys()[1], &msg);
+    expect_err(env.claim_after(&p, one.clone(), v), "MalformedEd25519Instruction");
+
+    env.set_voucher_signers(&admin, [Pubkey::new_unique(), k1, k2], true).unwrap();
+    expect_err(env.claim_two(&p, 0, 1, v), "WrongVoucherSigner");
+    env.set_voucher_signers(&admin, voucher_signers(), false).unwrap();
+    expect_err(env.claim_two(&p, 0, 1, v), "MalformedEd25519Instruction");
+    env.claim_after(&p, one, v).expect("the single key pays again");
+}
+
+
+
+fn assert_err(r: anchor_lang::Result<()>, e: CotError) {
+    assert_eq!(r.unwrap_err(), anchor_lang::error::Error::from(e));
+}
+
+
+
+fn two_sig_setup(a: usize, b: usize) -> ([Pubkey; 3], [u8; VOUCHER_MESSAGE_LEN_V4], CoreInstruction) {
+    let v = ClaimVoucher {
+        amount: 1_000,
+        fee: 30,
+        lots_hash: [4; 32],
+        ledger_ref: [5; 32],
+        nonce: 7,
+        expiry: 1_700_000_000,
+    };
+    let msg = build_message_v4(&cot_core::ID, &Pubkey::new_unique(), &v, 2);
+    let k = voucher_keys();
+    let data = two_sig_ix(&k[a], &k[b], &msg).data;
+    (voucher_signers(), msg, CoreInstruction { program_id: to_pk(&addr(ED25519_PROGRAM)), accounts: vec![], data })
+}
+
+#[test]
+fn two_signatures_need_two_configured_keys_in_order() {
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        let (signers, msg, ix) = two_sig_setup(a, b);
+        assert_eq!(ix.data.len(), 395);
+        check_two_signature_instruction(&ix, &signers, &msg).unwrap();
+
+        for slot in [a, b] {
+            let mut other = signers;
+            other[slot] = Pubkey::new_unique();
+            assert_err(check_two_signature_instruction(&ix, &other, &msg), CotError::WrongVoucherSigner);
+        }
+    }
+    for (a, b) in [(1, 0), (2, 0), (2, 1), (0, 0), (1, 1), (2, 2)] {
+        let (signers, msg, ix) = two_sig_setup(a, b);
+        assert_err(check_two_signature_instruction(&ix, &signers, &msg), CotError::VoucherSignerOrder);
+    }
+}
+
+
+
+#[test]
+fn two_signature_layout_is_fixed() {
+    let check = |change: &dyn Fn(&mut CoreInstruction), e: CotError| {
+        let (signers, msg, mut ix) = two_sig_setup(0, 1);
+        change(&mut ix);
+        assert_err(check_two_signature_instruction(&ix, &signers, &msg), e);
+    };
+    for start in [2usize, 16] {
+        for index in [2, 6, 12] {
+            check(&|ix| ix.data[start + index..start + index + 2].fill(0), CotError::Ed25519CrossInstructionReference);
+        }
+        for field in [0, 4, 8, 10] {
+            check(&|ix| ix.data[start + field] ^= 1, CotError::MalformedEd25519Instruction);
+        }
+    }
+    for count in [0u8, 1, 3] {
+        check(&|ix| ix.data[0] = count, CotError::WrongSignatureCount);
+    }
+    check(&|ix| ix.data[1] = 1, CotError::MalformedEd25519Instruction);
+    check(&|ix| ix.data.push(0), CotError::MalformedEd25519Instruction);
+    check(&|ix| ix.data.truncate(394), CotError::MalformedEd25519Instruction);
+    check(&|ix| ix.data.clear(), CotError::MalformedEd25519Instruction);
+    check(&|ix| ix.data[394] ^= 1, CotError::VoucherMessageMismatch);
+    check(&|ix| ix.program_id = Pubkey::new_unique(), CotError::MissingEd25519Instruction);
+    check(
+        &|ix| {
+            let key = Pubkey::new_unique();
+            ix.accounts.push(anchor_lang::solana_program::instruction::AccountMeta::new_readonly(key, false));
+        },
+        CotError::MalformedEd25519Instruction,
+    );
+}
+
+
+
+#[derive(AnchorSerialize, AnchorDeserialize, InitSpace)]
+struct ConfigV0122 {
+    version: u8,
+    bump: u8,
+    vault_authority_bump: u8,
+    rewards_vault_bump: u8,
+    referral_vault_bump: u8,
+    events_vault_bump: u8,
+    admin: Pubkey,
+    pending_admin: Pubkey,
+    guardian: Pubkey,
+    voucher_signer: Pubkey,
+    settler: Pubkey,
+    mint: Pubkey,
+    treasury: Pubkey,
+    treasury_sol: Pubkey,
+    split_profiles: [FeeSplit; MAX_SPLIT_PROFILES],
+    daily_claim_cap: u64,
+    epoch_claim_cap: u64,
+    epoch_duration_secs: i64,
+    current_epoch: u64,
+    epoch_claimed: u64,
+    claim_tax: ClaimTax,
+    voucher_max_ttl_secs: i64,
+    min_claim: u64,
+    min_wallet_balance: u64,
+    withdraw_fee_lamports: u64,
+    claim_cooldown_secs: i64,
+    claim_max_fee_bps: u16,
+    paused: bool,
+    total_spent: u64,
+    total_burned: u64,
+    total_claimed: u64,
+    total_claim_tax: u64,
+    total_sol_paid: u64,
+    reserved: [u8; 128],
+}
+
+
+fn v0122_account() -> Vec<u8> {
+    let key = |n: u8| Pubkey::new_from_array([n; 32]);
+    let old = ConfigV0122 {
+        version: CONFIG_VERSION,
+        bump: 255,
+        vault_authority_bump: 253,
+        rewards_vault_bump: 254,
+        referral_vault_bump: 252,
+        events_vault_bump: 251,
+        admin: key(11),
+        pending_admin: key(12),
+        guardian: key(13),
+        voucher_signer: key(14),
+        settler: key(15),
+        mint: key(16),
+        treasury: key(17),
+        treasury_sol: key(18),
+        split_profiles: std::array::from_fn(|i| {
+            let n = 100 * i as u16;
+            split(n, n + 1, n + 2, n + 3, n + 4)
+        }),
+        daily_claim_cap: 21,
+        epoch_claim_cap: 22,
+        epoch_duration_secs: 23,
+        current_epoch: 24,
+        epoch_claimed: 25,
+        claim_tax: ClaimTax { start_bps: 26, floor_bps: 27, decay_bps_per_day: 28 },
+        voucher_max_ttl_secs: 29,
+        min_claim: 30,
+        min_wallet_balance: 31,
+        withdraw_fee_lamports: 32,
+        claim_cooldown_secs: 33,
+        claim_max_fee_bps: 34,
+        paused: true,
+        total_spent: 35,
+        total_burned: 36,
+        total_claimed: 37,
+        total_claim_tax: 38,
+        total_sol_paid: 39,
+        reserved: [0; 128],
+    };
+    let mut data = Config::DISCRIMINATOR.to_vec();
+    AnchorSerialize::serialize(&old, &mut data).unwrap();
+    data
+}
+
+fn config_bytes(config: &Config) -> Vec<u8> {
+    let mut data = Vec::new();
+    config.try_serialize(&mut data).unwrap();
+    data
+}
+
+#[test]
+fn config_reads_a_v0122_account_with_the_mode_off() {
+    let old = v0122_account();
+    assert_eq!((old.len(), 8 + Config::INIT_SPACE, 8 + ConfigV0122::INIT_SPACE), (607, 607, 607));
+    let config = Config::try_deserialize(&mut old.as_slice()).unwrap();
+    assert!(!config.voucher_two_of_three);
+    assert_eq!(config.voucher_signers, [Pubkey::default(); 3]);
+
+
+    assert_eq!((config.version, config.total_sol_paid), (CONFIG_VERSION, 39));
+    assert_eq!(config_bytes(&config), old);
+}
+
+#[test]
+fn v0122_reads_and_keeps_a_config_with_the_mode_on() {
+    let old = v0122_account();
+    let mut config = Config::try_deserialize(&mut old.as_slice()).unwrap();
+    config.voucher_two_of_three = true;
+    config.voucher_signers = [41, 42, 43].map(|n| Pubkey::new_from_array([n; 32]));
+    let new = config_bytes(&config);
+    assert_eq!(new.len(), 607);
+    assert_eq!(new[..479], old[..479]);
+    assert_eq!(new[479], 1);
+    for (at, n) in [(480, 41u8), (512, 42), (544, 43)] {
+        assert_eq!(new[at..at + 32], [n; 32]);
+    }
+    assert_eq!(new[576..], [0; 31]);
+
+
+    let back: ConfigV0122 = AnchorDeserialize::deserialize(&mut &new[8..]).unwrap();
+    let mut rewritten = Config::DISCRIMINATOR.to_vec();
+    AnchorSerialize::serialize(&back, &mut rewritten).unwrap();
+    assert_eq!(rewritten, new);
+}
+
+
+
+
+
+
+
+
+
+
+const V0122_SHA256: &str = "0516586d48a22b91edf7eb93912c6cf6e7632892749691605eb77243d0d43bf8";
+
+fn v0122_elf() -> Vec<u8> {
+    let path = std::env::var("COT_V0122_SO").expect("COT_V0122_SO: path of the v0.1.22 cot_core.so");
+    let elf = std::fs::read(path).expect("read COT_V0122_SO");
+    let sha: String = solana_sha256_hasher::hashv(&[&elf]).to_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(sha, V0122_SHA256, "COT_V0122_SO is not the v0.1.22 build");
+    elf
+}
+
+
+fn ready_ledger_v0122() -> Env {
+    let mut env = Env::deploy_elf(mainnet_like::svm(), TOKEN_PROGRAM, &v0122_elf());
+    env.set_up();
+    env.set_up_ledger();
+    env
+}
+
+impl Env {
+
+
+
+    fn outcome(&self, p: &Player, r: Result<Vec<String>, String>) -> String {
+        let text = match r {
+            Ok(logs) => format!("ok\n{}", logs.join("\n")),
+            Err(e) => format!("refused\n{e}"),
+        };
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|l| !l.contains(" compute units"))
+            .map(|l| l.find("Error Code:").map_or(l, |at| &l[at..]))
+            .collect();
+        let keys = [
+            self.config, self.ledger_head(), p.state, p.token, self.mint, self.treasury,
+            self.rewards_vault, self.referral_vault, self.events_vault,
+        ];
+        let sol = [pk_of(&p.kp), pk_of(&self.treasury_sol)].map(|k| lamports(&self.svm, &k));
+        format!("{}\n{:?}\n{sol:?}", lines.join("\n"), self.raw(&keys))
+    }
+
+
+
+    fn off_mode_round(&mut self, p: &Player) -> Vec<String> {
+        let mut out = Vec::new();
+        let (admin, guardian) = (self.admin.insecure_clone(), self.guardian.insecure_clone());
+        let settler = self.settler.insecure_clone();
+        let (kp, wallet) = (p.kp.insecure_clone(), pk_of(&p.kp));
+        let key = self.voucher_key.clone();
+        let [k0, k1, _] = voucher_keys();
+
+        let v = self.voucher(10 * ONE, 1);
+        let msg = Env::message(p, &v);
+        let mut crossed = Env::ed25519_ix(&key, &msg);
+        crossed.data[14..16].copy_from_slice(&0u16.to_le_bytes());
+        let bad_ed = [
+            Env::ed25519_ix(&k0, &msg),
+            Env::ed25519_ix(&key, &v3_message(&wallet, &v)),
+            Env::ed25519_ix(&key, &build_message_v4(&cot_core::ID, &wallet, &v, 0)),
+            Env::ed25519_ix(&key, &build_message_v4(&cot_core::ID, &wallet, &v, 9)),
+            two_sig_ix(&k0, &k1, &msg),
+            two_sig_ix(&key, &k0, &msg),
+            crossed,
+        ];
+        for ed in bad_ed {
+            let r = self.claim_after(p, ed, v);
+            assert!(r.is_err());
+            out.push(self.outcome(p, r));
+        }
+        let r = self.send_logs(&[self.claim_ix(p, v)], &kp, &[]);
+        assert!(r.is_err());
+        out.push(self.outcome(p, r));
+        for bad in [
+            ClaimVoucher { expiry: self.now() - 1, ..v },
+            ClaimVoucher { expiry: self.now() + 3_600, ..v },
+            ClaimVoucher { amount: ONE - 1, fee: 0, ..v },
+            ClaimVoucher { fee: 0, ..v },
+            ClaimVoucher { lots_hash: [0; 32], ..v },
+            ClaimVoucher { amount: 1_001 * ONE, fee: 1_001 * ONE * 3 / 100, ..v },
+        ] {
+            let r = self.claim_with(p, bad);
+            assert!(r.is_err());
+            out.push(self.outcome(p, r));
+        }
+
+
+        let r = self.claim_with(p, v);
+        assert!(r.is_ok());
+        out.push(self.outcome(p, r));
+        for nonce in [1, 2] {
+            let r = self.claim_with(p, ClaimVoucher { nonce, ..v });
+            assert!(r.is_err());
+            out.push(self.outcome(p, r));
+        }
+
+        let v = self.voucher(10 * ONE, 2);
+        let r = self.cancel(&wallet, v);
+        assert!(r.is_err());
+        out.push(self.outcome(p, r));
+        self.warp(CANCEL_WAIT);
+        let two = two_sig_ix(&key, &k0, &Env::message(p, &v));
+        let c = ix(self.cancel_accounts(&pk_of(&settler), &wallet), cot_core::instruction::CancelNonce { voucher: v });
+        let r = self.send_logs(&[two, c], &settler, &[]);
+        assert!(r.is_err());
+        out.push(self.outcome(p, r));
+        for ok in [true, false] {
+            let r = self.cancel(&wallet, v);
+            assert_eq!(r.is_ok(), ok);
+            out.push(self.outcome(p, r));
+        }
+
+
+        for (cap, ok) in [(6_000 * ONE, true), (0, false)] {
+            let params = cot_core::UpdateConfigParams { epoch_claim_cap: Some(cap), ..Default::default() };
+            let r = self.update_config(&admin, params).map(|_| vec![]);
+            assert_eq!(r.is_ok(), ok);
+            out.push(self.outcome(p, r));
+        }
+        self.warp(86_400);
+        let v = self.voucher(10 * ONE, 3);
+        self.pause(&guardian).unwrap();
+        let r = self.claim_with(p, v);
+        assert!(r.is_err());
+        out.push(self.outcome(p, r));
+        self.unpause(&admin).unwrap();
+        let r = self.claim_with(p, v);
+        assert!(r.is_ok());
+        out.push(self.outcome(p, r));
+
+        let r = self.spend(p, 100 * ONE).map(|_| vec![]);
+        assert!(r.is_ok());
+        out.push(self.outcome(p, r));
+        let burn = SettleAmounts { burn: ONE, ..Default::default() };
+        let r = self.settle(epoch_args(self.last_ended_epoch(), [3; 32], 1, LEDGER_GENESIS, burn));
+        assert!(r.is_ok());
+        out.push(self.outcome(p, r));
+        out
+    }
+}
+
+
+
+#[test]
+#[ignore = "needs COT_V0122_SO"]
+fn v0122_and_this_build_do_the_same_while_the_mode_is_off() {
+    let mut env = ready_ledger_v0122();
+    let p = env.new_player();
+    let start = env.svm.clone();
+    let on_v0122 = env.off_mode_round(&p);
+
+    env.svm = start;
+    let config = env.raw(&[env.config]);
+    env.upgrade_to(&built_elf());
+    assert_eq!(env.raw(&[env.config]), config);
+    let on_this = env.off_mode_round(&p);
+    assert_eq!(on_this.len(), on_v0122.len());
+    for (n, (new, old)) in on_this.iter().zip(&on_v0122).enumerate() {
+        assert_eq!(new, old, "step {n}");
+    }
+}
+
+
+
+
+#[test]
+#[ignore = "needs COT_V0122_SO"]
+fn v0122_rollback_with_the_mode_on_returns_to_the_single_key() {
+    let mut env = ready_ledger_v0122();
+    let admin = env.admin.insecure_clone();
+    let p = env.new_player();
+
+    env.voucher_key = voucher_keys()[0].clone();
+    let single = cot_core::UpdateConfigParams { voucher_signer: Some(env.voucher_signer()), ..Default::default() };
+    env.update_config(&admin, single).unwrap();
+    env.upgrade_to(&built_elf());
+    env.set_voucher_signers(&admin, voucher_signers(), true).unwrap();
+    let v = env.voucher(10 * ONE, 1);
+    expect_err(env.claim_with(&p, v), "MalformedEd25519Instruction");
+
+    let config = env.raw(&[env.config]);
+    env.upgrade_to(&v0122_elf());
+    assert_eq!(env.raw(&[env.config]), config);
+    expect_err(env.claim_two(&p, 0, 1, v), "MalformedEd25519Instruction");
+    env.claim_with(&p, v).expect("the live voucher pays with the single key");
+    let cap = cot_core::UpdateConfigParams { epoch_claim_cap: Some(6_000 * ONE), ..Default::default() };
+    env.update_config(&admin, cap).unwrap();
+    assert_eq!(env.raw(&[env.config])[0][479..], config[0][479..]);
+
+    env.upgrade_to(&built_elf());
+    env.warp(86_400);
+    let v = env.voucher(10 * ONE, 2);
+    expect_err(env.claim_with(&p, v), "MalformedEd25519Instruction");
+    env.claim_two(&p, 1, 2, v).expect("two of three again");
+}
+
+
+
+
+
+
 
 
 
@@ -3234,6 +4036,10 @@ fn reanchor_arguments_end_with_prev_hash() {
 
 
 const V0116_SHA256: &str = "3d9080fe3b08c59698d87a275987d5d5d2facab1cae5f2c1a932a70915df3cd2";
+
+
+
+const MAX_CPI_GROWTH: usize = 10_240;
 
 fn v0116_elf() -> Vec<u8> {
     let path = std::env::var("COT_V0116_SO").expect("COT_V0116_SO: path of the v0.1.16 cot_core.so");
@@ -3253,11 +4059,38 @@ impl Env {
     }
 
 
+
+
+
+
+
+
+
+
+
     fn upgrade_to(&mut self, elf: &[u8]) {
         let loader = addr("BPFLoaderUpgradeab1e11111111111111111111111");
         let deployer = self.deployer.insecure_clone();
         let auth = deployer.pubkey();
         let programdata = to_addr(&svm_programdata(&self.svm));
+        let room = self.svm.get_account(&programdata).unwrap().data.len() - 45;
+        let growth = elf.len().saturating_sub(room);
+        assert!(growth <= MAX_CPI_GROWTH, "the upgrade grows the program data by {growth} bytes, a CPI allows {MAX_CPI_GROWTH}");
+        if elf.len() > room {
+            self.next_slots();
+
+
+            let more = (elf.len() - room).max(10_240) as u32;
+            let mut data = vec![6u8, 0, 0, 0];
+            data.extend_from_slice(&more.to_le_bytes());
+            let accounts = vec![
+                AccountMeta::new(programdata, false),
+                AccountMeta::new(to_addr(&cot_core::ID), false),
+                AccountMeta::new_readonly(addr(SYSTEM_PROGRAM), false),
+                AccountMeta::new(auth, true),
+            ];
+            self.send(&[Instruction { program_id: loader, accounts, data }], &deployer, &[]).expect("extend");
+        }
 
         self.next_slots();
 
@@ -3282,8 +4115,11 @@ impl Env {
             data: vec![3, 0, 0, 0],
         };
         self.send(&[i], &deployer, &[]).expect("upgrade");
-        let pd = self.svm.get_account(&programdata).unwrap();
+        let mut pd = self.svm.get_account(&programdata).unwrap();
         assert_eq!(&pd.data[45..45 + elf.len()], elf, "programdata holds the new ELF");
+
+        pd.data.truncate(45 + elf.len());
+        self.svm.set_account(programdata, pd).unwrap();
 
         self.next_slots();
     }
@@ -3339,6 +4175,36 @@ impl Env {
     fn next_nonce(&self, p: &Player) -> u64 {
         read::<PlayerState>(&self.svm, &p.state).last_nonce + 1
     }
+}
+
+
+
+fn padded_elf(extra: usize) -> Vec<u8> {
+    let mut elf = built_elf();
+    elf.resize(elf.len() + extra, 0);
+    elf
+}
+
+
+
+#[test]
+fn upgrade_may_grow_by_the_cpi_limit() {
+    let mut env = Env::ready();
+    env.upgrade_to(&padded_elf(MAX_CPI_GROWTH));
+    env.new_player();
+    env.upgrade_to(&built_elf());
+    env.upgrade_to(&padded_elf(MAX_CPI_GROWTH));
+    env.new_player();
+}
+
+
+#[test]
+#[should_panic(expected = "grows the program data by 10241 bytes, a CPI allows 10240")]
+fn upgrade_must_not_grow_past_the_cpi_limit() {
+    let mut env = Env::ready();
+    env.upgrade_to(&padded_elf(MAX_CPI_GROWTH));
+    env.upgrade_to(&built_elf());
+    env.upgrade_to(&padded_elf(MAX_CPI_GROWTH + 1));
 }
 
 
