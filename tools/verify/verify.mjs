@@ -236,7 +236,7 @@ function creditOf(e) {
 function reasonText(x) {
   if (x.code === 'credits') return `${x.count} of the signature-only ${x.count === 1 ? 'entries credits' : 'entries credit'} ${x.milli / 1000} tokens that this run could not fully prove (the largest: seq ${x.top.seq}, ${x.top.kind}, ${x.top.milli / 1000} tokens)`;
   if (x.code === 'rules') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} recorded under other rules (${x.commits.join(', ')}), rule replay not run: re-check them with the core release of those rules or --rules-ref any`;
-  if (x.code === 'sig') return `${x.count} ${x.count === 1 ? 'draw' : 'draws'} checked by drand signature only, or replayed with a part the ledger cannot prove (its row says which)`;
+  if (x.code === 'sig') return `${x.count} ${x.count === 1 ? 'draw' : 'draws'} checked by drand signature only, or replayed with a part the ledger cannot prove (its row names the cause when the record can tell)`;
   if (x.code === 'norule') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} with no draw and no rule that re-runs the whole entry: covered by the hash chain, by the anchor when this run read it on chain, and by the part of a rule that could run`;
   if (x.code === 'hidden') return `${x.count} ${x.count === 1 ? 'entry' : 'entries'} hidden by the public view (wallets shortened or data withheld), not verified here: the account verifies them in full in its Statement`;
   if (x.code === 'anchors') return `${x.count} ${x.count === 1 ? 'anchor' : 'anchors'} not final (${x.pending} pending, ${x.unchecked} not read on chain${x.known ? `, ${x.known} anchored late after a recorded operational delay` : ''})`;

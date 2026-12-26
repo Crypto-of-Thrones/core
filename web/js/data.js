@@ -213,17 +213,26 @@ export const LEVEL_SCROLL_XP = 120;
 export const noLevelScrolls = (items, now = priceNow()) => (levelUpOpen(now) || !(items || []).some((it) => it.kind === 'level')
   ? items
   : items.map((it) => (it.kind === 'level' ? { kind: 'xp', n: LEVEL_SCROLL_XP * (it.n || 1) } : it)));
-const mintField = (h) => h?.mint === MINT_TIER.id;
+export const MINT200 = { id: 3, share: 0.2, factor: 0.02, plate: '200', from: Date.UTC(2026, 11, 26, 3), until: Date.UTC(2027, 0, 9, 3), cap: 15 };
+export const isMint200 = (h) => h?.mint === MINT200.id;
+export const mint200Open = (now = priceNow()) => now >= MINT200.from && now < MINT200.until;
+export const mint200Held = (heroes) => (heroes || []).filter(isMint200).length;
+export const mintPower = (h) => (isMint200(h) ? MINT200.share : 1);
+const mintField = (h) => h?.mint === MINT_TIER.id || isMint200(h);
+const tierFactor = (h) => (isMint200(h) ? MINT200.factor : MINT_TIER.factor);
 export const isMintTier = (h, now = undefined) => mintField(h) || (!!h && !h.trial && (now === undefined ? priceNow() : now) >= MINT_TIER.convertAt);
-export const mintFarmMult = (h, now) => (isMintTier(h, now) ? MINT_TIER.factor : 1);
-export const legMintMult = (h) => (mintField(h) ? MINT_TIER.factor : 1);
+export const mintFarmMult = (h, now) => (isMintTier(h, now) ? tierFactor(h) : 1);
+export const mintIdOf = (h, now = undefined) => (isMint200(h) ? MINT200.id : isMintTier(h, now) ? MINT_TIER.id : undefined);
+export const mintPlateOf = (h, now = undefined) => (isMint200(h) ? MINT200.plate : isMintTier(h, now) ? MINT_TIER.plate : '10k');
+export const legMintMult = (h) => (mintField(h) ? tierFactor(h) : 1);
 export const mintConvert = (h, at) => {
   if (h && !h.trial && !mintField(h) && at >= MINT_TIER.convertAt) h.mint = MINT_TIER.id;
   return h;
 };
 export const mintDaysLeft = (now = priceNow()) => Math.max(0, Math.ceil((MINT_TIER.convertAt - now) / 86400e3));
-export const mintPrice = (price, h, now = undefined) => (isMintTier(h, now) && price > 0 ? roundCot(price * MINT_TIER.factor) : price);
+export const mintPrice = (price, h, now = undefined) => (isMintTier(h, now) && price > 0 ? roundCot(price * tierFactor(h)) : price);
 export const mintCost = () => cotPrice(SUMMON_COST * MINT_TIER.factor);
+export const mint200Cost = () => cotPrice(SUMMON_COST * MINT200.factor);
 export const summonPrice = (from, war) => (from === 'war' && war !== 'new' ? summonCost() : mintCost());
 export const oldWarNotice = ({ left, fmt, when }, at = priceNow()) => {
   const vars = { n: fmt(summonPrice('war')), m: fmt(mintCost()), left };
@@ -249,7 +258,7 @@ export const FARM = {
 
 export const FARM_DAYS_FROM = Date.UTC(2026, 11, 26, 3);
 
-export const FARM_DAYS_NEXT = Object.freeze({ common: 63.15, uncommon: 46.59, rare: 34.23, epic: 26.11, legendary: 17.85, mythic: 14.59 });
+export const FARM_DAYS_NEXT = Object.freeze({ common: 162.5, uncommon: 46.59, rare: 34.23, epic: 26.11, legendary: 17.85, mythic: 14.59 });
 
 export const farmDaysAt = (at) => (at >= FARM_DAYS_FROM ? FARM_DAYS_NEXT : FARM.days);
 
@@ -554,7 +563,7 @@ export const repairOpen = (shield, max) => shield * 100 <= max * POTIONS.repairA
 export const potRound = (n) => Math.round(n * 10) / 10;
 export const repairPotions = (h, now) => {
   const n = POTIONS.repair[HEROES[h?.key]?.rarity];
-  return n && isMintTier(h, now) ? Math.max(0.1, potRound(n * MINT_TIER.factor)) : n;
+  return n && isMintTier(h, now) ? Math.max(0.1, potRound(n * tierFactor(h))) : n;
 };
 
 export const WHEEL_PACKS = [
@@ -971,6 +980,7 @@ export const MARKET = {
   maxPrice: 5,
   heroFloor: { epic: 30000, legendary: 50000, mythic: 100000 },
   heroFloorMint: { epic: 3000, legendary: 5000, mythic: 10000 },
+  heroFloorMint200: { epic: 600, legendary: 1000, mythic: 2000 },
   horseFloor: { common: 500, uncommon: 1000, rare: 2000, epic: 3000, legendary: 5000 },
   horseFloorMythic: 50000,
   gearFloor: { common: 50, uncommon: 100, rare: 150, epic: 200, legendary: 400, mythic: 1000 },
@@ -996,7 +1006,7 @@ export const MARKET = {
 export const heroValue = (key, level = 1, h = null, now = undefined) =>
   Math.round((MARKET.heroBase[HEROES[key].rarity] * mintFarmMult(h, now) * (1 + MARKET.levelStep * (level - 1))) / 100) * 100;
 
-export const heroListFloor = (rarity, h = null, now = undefined) => (isMintTier(h, now) ? MARKET.heroFloorMint : MARKET.heroFloor)[rarity] || 0;
+export const heroListFloor = (rarity, h = null, now = undefined) => (isMint200(h) ? MARKET.heroFloorMint200 : isMintTier(h, now) ? MARKET.heroFloorMint : MARKET.heroFloor)[rarity] || 0;
 
 export const AUCTION = {
   mintMs: 24 * 3600e3,

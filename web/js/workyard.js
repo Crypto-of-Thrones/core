@@ -23,6 +23,12 @@ export const WALL = Object.freeze({ levels: 100, levelWood: 10000, defense: 1, s
 export const WALL_WOOD = WALL.levels * WALL.levelWood;
 export const wallStage = (n) => Math.floor((Math.max(0, Math.min(WALL.levels, n)) * WALL.stages) / WALL.levels);
 
+export const WORKER_LIFE = Object.freeze({ days: 30, from: Date.UTC(2026, 11, 27, 3) });
+
+export const workerDies = (born) => Math.max(WORKER_LIFE.from, Number.isFinite(born) ? born : 0) + WORKER_LIFE.days * 86400e3;
+
+export const workerDaysLeft = (born, now) => Math.min(WORKER_LIFE.days, Math.max(0, Math.ceil((workerDies(born) - now) / 86400e3)));
+
 const HOUR = 3600e3;
 const lvl = (x, max) => (Number.isSafeInteger(x) && x >= 1 && x <= max ? x : 1);
 const count = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : 0);
@@ -39,11 +45,22 @@ export function normalizeWorkyard(r, now = 0) {
     for (const c of Array.isArray(y.crew) ? y.crew : []) {
       if (!Array.isArray(c) || !staffId(c[0]) || seen.has(c[0]) || !Object.hasOwn(WORKYARD.rarity, c[1])) continue;
       seen.add(c[0]);
-      crew.push([c[0], c[1]]);
+      crew.push(Number.isFinite(c[2]) ? [c[0], c[1], c[2]] : [c[0], c[1]]);
     }
     yards[k] = { workers: count(y.workers), level: lvl(y.level, WORKYARD.yardMax), at: Number.isFinite(y.at) ? y.at : now, held: count(y.held), crew };
   }
-  return { castle: lvl(src.castle, WORKYARD.castleMax), stone: count(src.stone), wood: count(src.wood), wall: Math.min(WALL_WOOD, count(src.wall)), yards };
+  return buryCrew({ castle: lvl(src.castle, WORKYARD.castleMax), stone: count(src.stone), wood: count(src.wood), wall: Math.min(WALL_WOOD, count(src.wall)), yards }, now);
+}
+
+export function buryCrew(r, now) {
+  for (const y of Object.values(r.yards)) {
+    const dead = y.crew.filter((c) => workerDies(c[2]) <= now).sort((a, b) => workerDies(a[2]) - workerDies(b[2]));
+    for (const c of dead) {
+      bank(y, Math.max(y.at, workerDies(c[2])));
+      y.crew.splice(y.crew.indexOf(c), 1);
+    }
+  }
+  return r;
 }
 
 export const capOf = (castle) => WORKYARD.capBase + lvl(castle, WORKYARD.castleMax);
@@ -92,10 +109,10 @@ export function postBlock(r, yard, id, rarity) {
   return headsOf(r.yards[yard]) >= capOf(r.castle) ? 'yardCap' : '';
 }
 
-export function postWorker(r, yard, id, rarity, now) {
+export function postWorker(r, yard, id, rarity, now, born = undefined) {
   const y = r.yards[yard];
   bank(y, now);
-  y.crew.push([id, rarity]);
+  y.crew.push(Number.isFinite(born) ? [id, rarity, born] : [id, rarity]);
   return { from: headsOf(y) - 1, to: headsOf(y) };
 }
 

@@ -1,4 +1,4 @@
-import { HEROES, RARITIES, FARM, SUMMON_COST, OUTSIDE_REST, BATTERY, FIELD_CAP, SQUIRE, SHIELD_HIT, shieldWear, skillMods, maxShieldOf, legMintMult } from './data.js';
+import { HEROES, RARITIES, FARM, SUMMON_COST, OUTSIDE_REST, BATTERY, FIELD_CAP, SQUIRE, SHIELD_HIT, shieldWear, skillMods, maxShieldOf, legMintMult, mintPower } from './data.js';
 import { payoutMult } from './realmlive.js';
 import { squireStep, castleByRank } from './squire.js';
 import { maxEnergyOf } from './hunt.js';
@@ -47,7 +47,7 @@ export function huntRun(heroes, sec, { paid = sec, share = 1, rate, rest, squire
       onField = Math.max(onField, on);
       const pay = Math.max(0, Math.min(on, paid - t));
       if (pay > 0) {
-        kills += (pay * pace * FARM.killsPerMin[HEROES[h.key].rarity]) / 60;
+        kills += ((pay * pace * FARM.killsPerMin[HEROES[h.key].rarity]) / 60) * mintPower(h);
         if (isTrial(h)) {
           const x = pay * pace * rate(h);
           trial += x;
@@ -94,7 +94,7 @@ export function huntSpan(heroes, from, to, opts) {
 
 export function heroPowerOf(hero) {
   const d = HEROES[hero.key];
-  return Math.round((d.stats.pow * 3 + d.stats.spd + d.stats.sta * 2 + d.stats.bmb * 4 + d.stats.rng * 4) * RARITIES[d.rarity].mult * (1 + (hero.level - 1) * 0.1));
+  return Math.round((d.stats.pow * 3 + d.stats.spd + d.stats.sta * 2 + d.stats.bmb * 4 + d.stats.rng * 4) * RARITIES[d.rarity].mult * (1 + (hero.level - 1) * 0.1) * mintPower(hero));
 }
 
 export function castlesAsOne(a, b = null) {
@@ -199,7 +199,7 @@ export function squirePass(heroes, castle = null, restTired = true, mode = 'rari
 export const squireOrderOf = (mode) => (mode === 'farm'
   ? { power: (h) => ruleRateOf(h), rank: (h) => (isTrial(h) ? -1 : 0) }
   : mode === 'kill'
-    ? { power: (h) => ruleRateOf(h), rank: (h) => (isTrial(h) ? -1 : FARM.killsPerMin[HEROES[h.key]?.rarity] || 0) }
+    ? { power: (h) => ruleRateOf(h), rank: (h) => (isTrial(h) ? -1 : (FARM.killsPerMin[HEROES[h.key]?.rarity] || 0) * mintPower(h)) }
     : { power: squirePowerOf, rank: squireRankOf });
 
 export const SQUIRE_MODES = ['rarity', 'farm', 'kill'];

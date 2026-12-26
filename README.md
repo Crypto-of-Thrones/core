@@ -219,7 +219,7 @@ entries. Exit code 0 only says that every check that ran passed: a run that repl
 50 draw entries also exits 0. Only the X replayed entries had their outcome recomputed; the others were
 checked by their drand signature or left for the release of their rules. A `SIG` entry whose row
 says `rule=ok` counts once, as replayed: its outcome was recomputed, but the ledger cannot prove a
-part of it (its row says which), so the run stays `NOT FINAL`.
+part of it (its row names the cause when the record can tell), so the run stays `NOT FINAL`.
 
 ### What a run proves
 
@@ -239,7 +239,7 @@ read it on chain (a run that read no anchor exits 3, `NOT VERIFIED`). It reports
 do not reach a final `PASS` today. That is the honest state of the verifier, not a regression: an
 entry is called fully proven only when a rule re-ran it, and each new rule turns its kind's rows
 into `PASS` without any change to the ledger. An entry with no draw that a rule could check only in
-part (its row says which part is not provable) counts under `norule` too, never as a draw. When
+part (its row names the cause when the record can tell) counts under `norule` too, never as a draw. When
 `SIG` entries, with a rule or without one, credit tokens that this run could not fully prove, the
 `credits` reason says how many do, the total and the largest one. The amount is what each entry adds
 to a balance: what it takes from another balance is not deducted, so a move between two balances of
@@ -247,6 +247,20 @@ the account counts in full.
 
 The amount of a meal is not checked: a meal, a level up or another entry that sets the energy of a
 mercenary explains any rise in it between two parts of a hunt, whatever its size.
+
+The cap of 15 living MINT200 mercenaries per account is not checked: the server refuses the 16th, and
+the verifier checks the price, the sale dates, the farm, the farm limit and the draws of every MINT200,
+but it does not count how many an account holds. The ledger does not record when an on-chain MINT200
+order was paid. One confirmed up to 30 minutes after the sale ended reports `PASS` without proof of that
+time, and a later one reports `SIG`.
+
+The mint tier of a mercenary bought on the Market is read from the purchase in the account's own ledger.
+Where the public view hides that purchase the tier is not checked, and the tier of a Joust rival is taken
+as the entry records it, since it is in another account's ledger.
+
+The 30-day life of a worker is checked in the Quarry and the Lumber mill only, from the entry that gave
+the worker. The verifier does not check whether a worker on the Farm was still alive: the game server
+does. Where the public view hides part of that history, the post of a worker is not checked.
 
 To build the on-chain program reproducibly (needs Docker and Rust):
 
@@ -387,16 +401,16 @@ action was paid. The game server credits a `Spent` event only when its five fiel
 | Cluster | Solana mainnet-beta (live since 2026-11-20) |
 | Program id | `Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC` |
 | Framework | Anchor 1.2.2, Solana 3.1.10 toolchain (`programs/Anchor.toml`) |
-| Executable hash (`solana-verify get-program-hash`) | `a6052efd769d1663a478ee60bbd6bb9b8b9abca6c28cc2f5e67c185ffebd0653` (build of core v0.1.16, SBPF v3) |
-| SHA-256 of the deployed `cot_core.so` (684,040 bytes) | `3d9080fe3b08c59698d87a275987d5d5d2facab1cae5f2c1a932a70915df3cd2` |
+| Executable hash (`solana-verify get-program-hash`) | `fb46733724b8c0a600bf5726c114a80e5ee1b81742b565798bd89fd522e2d231` (build of core v0.1.22, SBPF v3) |
+| SHA-256 of the deployed `cot_core.so` (683,856 bytes) | `0516586d48a22b91edf7eb93912c6cf6e7632892749691605eb77243d0d43bf8` |
 | Upgrade authority | a Squads multisig vault (2 of 3 signers, 48 hour time lock); read it on chain with `solana program show <program id>` |
 | Devnet beta program | `9Ba34xzmNb9WP8YrhRi2brwnFJLdNsAZrQmgA6FRK5k4` (built with the cargo feature `devnet`) |
 
-**The program source in `programs/` is not deployed yet.** Since v0.1.22 it holds a newer build,
-which takes effect only after an upgrade signed through the multisig. Mainnet still runs the build
-of core v0.1.16 in the table above. The verifiable build of the newer source has the executable
-hash `fb46733724b8c0a600bf5726c114a80e5ee1b81742b565798bd89fd522e2d231`, which is not the hash on
-chain. [CHANGELOG.md](CHANGELOG.md) lists what changes.
+**The program source in `programs/` is the one on mainnet**, since the upgrade signed through the
+multisig on 2026-12-25 at 19:17 UTC, in slot 485910858 (`solana program show <program id>` prints it
+as "Last Deployed In Slot"). Before it mainnet ran the build of core v0.1.16, executable hash
+`a6052efd769d1663a478ee60bbd6bb9b8b9abca6c28cc2f5e67c185ffebd0653`. [CHANGELOG.md](CHANGELOG.md)
+lists what changed.
 
 ### Audit scope of the program
 
@@ -433,13 +447,13 @@ Rust 1.89.0 and LLVM 20): it downloads the official `platform-tools-linux-x86_64
 its SHA-256 is `876b5c294a38d41d40bed4592911091e92cc3f399dd17a0f9cac87b1df9ab120`, and makes
 `cargo-build-sbf` use that copy instead of downloading its own. If you run `solana-verify`
 yourself instead of the script (`build`, `verify-from-repo`), pass the same arguments, and
-`cargo-build-sbf` downloads the same asset. The commands below use v0.1.16, the release whose
-program is deployed (`81f9b8840252a87d75bc1f4821ec1b14ed6ba9af` is its commit):
+`cargo-build-sbf` downloads the same asset. The commands below use v0.1.22, the release whose
+program is deployed (`03b441b199ed44337bd6f945777d18c7fa27080c` is its commit):
 
 ```sh
 solana-verify verify-from-repo --mount-path programs --library-name cot_core \
   --program-id Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC \
-  --commit-hash 81f9b8840252a87d75bc1f4821ec1b14ed6ba9af \
+  --commit-hash 03b441b199ed44337bd6f945777d18c7fa27080c \
   --arch v3 "--cargo-build-sbf-args=--tools-version v1.53" \
   https://github.com/Crypto-of-Thrones/core
 ```
@@ -447,7 +461,7 @@ solana-verify verify-from-repo --mount-path programs --library-name cot_core \
 After the result the tool offers to upload the verification data on-chain. Answer `n`: the check is already done, and uploading needs a funded key.
 
 ```sh
-git clone --branch v0.1.16 https://github.com/Crypto-of-Thrones/core.git && cd core/programs
+git clone --branch v0.1.22 https://github.com/Crypto-of-Thrones/core.git && cd core/programs
 bash scripts/verifiable-build.sh          # mainnet build, default features
 solana-verify get-program-hash -u https://api.mainnet-beta.solana.com \
   Cyz7fwhJomMxGtNtj752YcuoSvKASRaYTzrxhHu31FaC
@@ -467,8 +481,8 @@ That history is not public, so the binding between this repository and the deplo
 the reproduced hash above, not the commit id: the `source_revision` of the deployed program is a
 commit of the game's repository, not of this one, and looking it up here finds nothing. The field changes only with a program upgrade,
 signed through the multisig. The `auditors` field names the external auditor and the state of the audit when the deployed binary was built.
-Until the pending upgrade, the deployed program names `v0.1.16` and the source in `programs/` names
-`v0.1.22`; both read `CertiK (audit in progress)`.
+The deployed program and the source in `programs/` both name `v0.1.22` and read
+`CertiK (audit in progress)`.
 
 ## Verification pipeline
 

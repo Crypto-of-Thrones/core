@@ -1,4 +1,4 @@
-import { GEAR, GEAR_SLOTS, GEAR_POWER, GEAR_REPAIR, GEAR_WEAR_FROM, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
+import { mintPower, isMint200, GEAR, GEAR_SLOTS, GEAR_POWER, GEAR_REPAIR, GEAR_WEAR_FROM, DUNGEON, RARITIES, HEROES, JEWELRY, JEWEL_SLOTS, BATTLE, EXPEDITION, MARKET } from './data.js';
 import { trainedMark } from './training.js';
 import { FORGE_MAX, forgeBonus, forgeLevelOf, rushPrice } from './expedition.js';
 import { t } from './i18nsafe.js';
@@ -176,7 +176,7 @@ export const pathOf = (key) => DUNGEON.paths.find((t) => t.key === key) || null;
 
 const clampLuck = (l) => Math.max(0, Math.min(DUNGEON.maxLuck, l));
 
-export const canExplore = (merc) => !!merc && !!HEROES[merc.key] && !merc.trial && !merc.joust;
+export const canExplore = (merc) => !!merc && !!HEROES[merc.key] && !merc.trial && !merc.joust && !isMint200(merc);
 
 export const onHunt = (merc) => merc?.status === 'work';
 
@@ -447,7 +447,7 @@ export const statSum = (total, trained, gear, mount = 0, stake = 0, wall = 0) =>
 
 export function heroPower(hero) {
   const d = HEROES[hero.key];
-  return Math.round((d.stats.pow * 3 + d.stats.spd + d.stats.sta * 2 + d.stats.bmb * 4 + d.stats.rng * 4) * RARITIES[d.rarity].mult * (1 + (hero.level - 1) * 0.1));
+  return Math.round((d.stats.pow * 3 + d.stats.spd + d.stats.sta * 2 + d.stats.bmb * 4 + d.stats.rng * 4) * RARITIES[d.rarity].mult * (1 + (hero.level - 1) * 0.1) * mintPower(hero));
 }
 
 export const REVEAL_MS = 1350;

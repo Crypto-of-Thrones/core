@@ -1,5 +1,5 @@
-import { DEATH_FROM, DEATH_FARM, deathOf, bookFarm } from './mercdeath.js';
-import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, mythicFarmAt, GEAR_SET_FARM, GEAR_SET_FROM, FARM_DAYS_FROM, FARM_DAYS_NEXT } from './data.js';
+import { DEATH_FROM, deathFarmOf, deathOf, bookFarm } from './mercdeath.js';
+import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, MINT200, isMint200, mythicFarmAt, GEAR_SET_FARM, GEAR_SET_FROM, FARM_DAYS_FROM, FARM_DAYS_NEXT } from './data.js';
 import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
@@ -448,7 +448,9 @@ export function legHeroesBad(heroes, from) {
     if (h.gearFarm !== undefined && !(from >= GEAR_SET_FROM && Object.values(GEAR_SET_FARM).includes(h.gearFarm))) return true;
     if (h.gearFarm !== undefined && !(Number.isFinite(h.gearUntil) && h.gearUntil > from && h.gearUntil <= from + SET_LIFE_MS)) return true;
     if (h.gearUntil !== undefined && h.gearFarm === undefined) return true;
-    if (h.farmed !== undefined && !(Number.isFinite(h.farmed) && h.farmed >= 0 && h.farmed <= DEATH_FARM)) return true;
+    if (h.farmed !== undefined && !(Number.isFinite(h.farmed) && h.farmed >= 0 && h.farmed <= deathFarmOf(h))) return true;
+    if (isMint200(h) && (h.trial || !(from >= MINT200.from))) return true;
+    if (from >= MINT_TIER.convertAt && !h.trial && h.mint !== MINT_TIER.id && !isMint200(h)) return true;
     if (h.born !== undefined && !(Number.isFinite(h.born) && h.since >= h.born)) return true;
     if (h.paused !== undefined && !(Number.isFinite(h.paused) && h.paused > 0 && Number.isFinite(from) && h.paused <= Math.max(0, from - DEATH_FROM))) return true;
     if (h.off !== undefined) return true;

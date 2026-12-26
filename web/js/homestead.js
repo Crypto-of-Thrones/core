@@ -1,6 +1,7 @@
-import { HOMESTEAD, HEROES } from './data.js';
+import { HOMESTEAD, HEROES, isMint200 } from './data.js';
 import { rollRarity } from './summon.js';
 import { deathOf } from './mercdeath.js';
+import { workerDies } from './workyard.js';
 
 export const CROPS = Object.keys(HOMESTEAD.crops);
 export const TREES = Object.keys(HOMESTEAD.trees);
@@ -55,14 +56,14 @@ function nextId(n, list, prefix) {
   return out;
 }
 
-export function normalizeHomestead(r) {
+export function normalizeHomestead(r, now = undefined) {
   const out = freshHomestead();
   if (!r || typeof r !== 'object') return out;
   const staffIds = new Set();
   for (const w of Array.isArray(r.staff) ? r.staff : []) {
     if (!w || !isStaffId(w.id) || staffIds.has(w.id) || !workerDef(w.rarity)) continue;
     staffIds.add(w.id);
-    out.staff.push(STAFF_POSTS.includes(w.post) ? { id: w.id, rarity: w.rarity, post: w.post } : { id: w.id, rarity: w.rarity });
+    out.staff.push({ id: w.id, rarity: w.rarity, ...(STAFF_POSTS.includes(w.post) ? { post: w.post } : {}), ...(Number.isFinite(w.born) ? { born: w.born } : {}) });
   }
   out.snext = nextId(r.snext, out.staff, 's');
   const seen = new Set();
@@ -127,7 +128,7 @@ export function normalizeHomestead(r) {
     const b = /^([a-z]+):0$/.exec(k);
     if (b && BUILDINGS.includes(b[1]) && autoCookRecipe(b[1], item)) out.auto.plots[k] = item;
   }
-  return out;
+  return now === undefined ? out : dropDeadStaff(out, now);
 }
 
 export const holdsWorker = (x) => x.site !== 'field';
@@ -147,7 +148,18 @@ export const isStaffId = (id) => typeof id === 'string' && /^s[1-9][0-9]{0,8}$/.
 
 export const STAFF_POSTS = Object.freeze(['quarry', 'lumber']);
 
-export const worksAt = (id, at, r = null) => isStaffId(id) || at < HOMESTEAD.staff.from || at < mercGraceUntil(r);
+export const staffLives = (r, id, at) => { const w = r?.staff?.find((x) => x.id === id); return !w || at < workerDies(w.born); };
+
+export function dropDeadStaff(r, now) {
+  const gone = new Set(r.staff.filter((w) => now >= workerDies(w.born) && !taskOf(r, w.id)).map((w) => w.id));
+  if (gone.size) {
+    r.staff = r.staff.filter((w) => !gone.has(w.id));
+    r.workers = r.workers.filter((w) => !gone.has(w.id));
+  }
+  return r;
+}
+
+export const worksAt = (id, at, r = null) => (isStaffId(id) ? staffLives(r, id, at) : at < HOMESTEAD.staff.from || at < mercGraceUntil(r));
 
 export function mercGraceUntil(r) {
   if (r?.auto?.owned !== true || !(r.auto.at < HOMESTEAD.staff.from)) return 0;
@@ -166,8 +178,8 @@ export function staffSummonBlock(r, n, now, dev = false) {
   return r.staff.length + n > HOMESTEAD.staff.cap ? 'cap' : '';
 }
 
-export function addStaff(r, rarity) {
-  const w = { id: `s${r.snext++}`, rarity };
+export function addStaff(r, rarity, born = undefined) {
+  const w = { id: `s${r.snext++}`, rarity, ...(Number.isFinite(born) ? { born } : {}) };
   r.staff.push(w);
   return w;
 }
@@ -177,6 +189,7 @@ export function tradeHeroBlock(st, h, now) {
   if (HEROES[h.key].rarity !== HOMESTEAD.trade.rarity) return 'rarity';
   if (h.trial) return 'trial';
   if (h.free === true) return 'free';
+  if (isMint200(h)) return 'mint200';
   if (h.school) return 'school';
   if (Number.isFinite(h.off)) return 'off';
   if (deathOf(h, now)) return 'dead';
@@ -234,7 +247,7 @@ export const passPlot = (site, slot) => site === 'field' && HOMESTEAD.passFields
 export function assignBlock(r, workerId, site, slot, item, pass = false, now = undefined) {
   if (!r.workers.some((w) => w.id === workerId)) return 'worker';
   if (taskOf(r, workerId)) return 'busy';
-  if (now !== undefined && !worksAt(workerId, now, r)) return 'merc';
+  if (now !== undefined && !worksAt(workerId, now, r)) return isStaffId(workerId) ? 'worker' : 'merc';
   if (!Object.hasOwn(SITES, site)) return 'site';
   if (site === 'forest' && !HOMESTEAD.forestOpen) return 'site';
   if (!Number.isSafeInteger(slot) || slot < 0 || slot >= SITES[site]) return 'slot';
@@ -337,7 +350,7 @@ const crewRarity = (h) => (h && Object.hasOwn(HEROES, h.key) && workerDef(HEROES
 
 export function crewBlock(r, h, now = undefined) {
   if (now !== undefined && !worksAt('', now, r)) return 'closed';
-  if (!crewRarity(h) || h.trial) return 'hero';
+  if (!crewRarity(h) || h.trial || isMint200(h)) return 'hero';
   if (r.workers.some((w) => w.id === h.id)) return 'crew';
   return r.workers.length >= HOMESTEAD.crew.cap ? 'cap' : '';
 }

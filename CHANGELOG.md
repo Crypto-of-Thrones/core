@@ -6,6 +6,37 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.22.2] - 2026-12-26
+
+### What is new
+
+- **MINT200**: the rules and the verifier read the MINT200 mercenary, on sale from 2026-12-26 03:00
+  UTC to 2027-01-09 03:00 UTC. The verifier checks its price, its sale dates, its draws, its farm and
+  its farm limit, and follows its tier through hunts, fusions and Market sales. What it does not
+  check is listed in the README, under "What a run proves".
+- **Common mercenaries**: the farm table that starts on 2026-12-26 03:00 UTC keeps the Common at 162.5
+  days, and its life is 175 days. The other rarities do not change in this release.
+- **Deactivated mercenaries**: every mercenary already in the game at 2026-12-26 03:00 UTC starts
+  deactivated, and loses no days of life and does not hunt until its lord activates it (`startOff` in
+  `web/js/mercdeath.js`). Trainees, rented mercenaries and those at work on the Farm stay active.
+- **Workers' Hall**: a worker lives 30 days from the moment it was summoned or traded for, never
+  counted from before 2026-12-27 03:00 UTC (`WORKER_LIFE` in the rules). In the Quarry
+  and the Lumber mill the verifier stops the output of a worker at its death, and refuses a post of
+  a worker that is already dead. On the Farm a task already started can still be collected; the
+  verifier does not check the Farm for this rule.
+- **Program**: the source in `programs/` is the one on mainnet since 2026-12-25 19:17 UTC, slot
+  485910858. The README gives its hashes and the commands that reproduce them. `programs/` does not
+  change in this release.
+- **Reports**: the text for a draw proven only in part now says that its row names the cause when the
+  record can tell.
+
+### Changed
+
+- **Verifier**: changed `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/fixtures/replay-hunt-golden.json`, `tools/replay-hunt-test.mjs`, `tools/verify/verify.mjs`.
+- **Rules**: changed `web/js/data.js`, `web/js/fusion.js`, `web/js/gear.js`, `web/js/homestead.js`, `web/js/hunt.js`, `web/js/huntengine.js`, `web/js/huntsim.js`, `web/js/joust.js`, `web/js/mercdeath.js`; 1 more rule module the verifier imports.
+- **Repository**: changed `README.md`.
+
 ## [0.1.22.1] - 2026-12-24
 
 ### Changed

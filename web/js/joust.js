@@ -1,4 +1,4 @@
-import { HEROES, JOUST, JOUST_DAILY, RARITIES, HORSES, HORSE_MYTHIC, OPEN_HERO_KEYS } from './data.js';
+import { HEROES, JOUST, JOUST_DAILY, RARITIES, HORSES, HORSE_MYTHIC, OPEN_HERO_KEYS, MINT200, isMint200 } from './data.js';
 import { combatStats, mixSeed, seeded, maxEnergyOf } from './hunt.js';
 import { pvpFighter, pvpArmor, gearDef, ALL_SLOTS } from './gear.js';
 import { SERVER_MODE } from './buildprofile.js';
@@ -201,19 +201,24 @@ export const ARENA_NPC = '@arena';
 
 export const pickFoe = (seed, foes) => foes[Math.floor(seeded(mixSeed(seed, 0xf0e5))() * foes.length)];
 
+export const mintTail = (h) => (isMint200(h) ? [h.mint] : []);
+export const joustRow = (h) => [h.id, h.key, h.level, ...mintTail(h)];
+export const foeRow = (h) => [h.key, h.level, ...mintTail(h)];
+export const mintOfRow = (mint) => (mint === MINT200.id ? { mint } : {});
+
 function realRival(foe) {
-  const squad = foe.squad.map((x, i) => ({ id: `rival${i}`, key: x.key, level: x.level, ...(x.gear ? { gear: x.gear } : {}) }));
+  const squad = foe.squad.map((x, i) => ({ id: `rival${i}`, key: x.key, level: x.level, ...mintOfRow(x.mint), ...(x.gear ? { gear: x.gear } : {}) }));
   return { name: foe.name, rating: foe.rating, real: true, roster: squad, squad };
 }
 
-export const foeRefs = (foes) => foes.map((f) => ({ name: f.name, rating: f.rating, squad: f.squad.map((x) => [x.key, x.level]), ...joustGearRefs(f.squad.map((x) => x.gear || null)) }));
+export const foeRefs = (foes) => foes.map((f) => ({ name: f.name, rating: f.rating, squad: f.squad.map(foeRow), ...joustGearRefs(f.squad.map((x) => x.gear || null)) }));
 
 export const foesOf = (refs) => refs.map((f) => ({
   name: f.name, rating: f.rating,
-  squad: f.squad.map(([key, level], i) => {
+  squad: f.squad.map(([key, level, mint], i) => {
     const g = f.gear?.[i];
     const gear = g && g.some(Boolean) ? { atk: g[0], def: g[1], hp: g[2], ...(g.length > 3 && g[3] ? { spd: g[3] } : {}) } : null;
-    return { key, level, ...(gear ? { gear } : {}) };
+    return { key, level, ...mintOfRow(mint), ...(gear ? { gear } : {}) };
   }),
 }));
 

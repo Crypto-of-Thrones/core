@@ -1,4 +1,4 @@
-import { HEROES, ENEMIES, RARITIES, DRAGONS, NIGHT_FOES, DAY_FOES, skillMods, SHIELD_HIT, shieldWear, FIELD_CAP, FARM, HUNT_TROOPS, HUNT_POWER_REF, HUNT_TIER_WAVE, HUNT_POOL_WEIGHT, HUNT_CAP_TIERS } from './data.js';
+import { mintPower, HEROES, ENEMIES, RARITIES, DRAGONS, NIGHT_FOES, DAY_FOES, skillMods, SHIELD_HIT, shieldWear, FIELD_CAP, FARM, HUNT_TROOPS, HUNT_POWER_REF, HUNT_TIER_WAVE, HUNT_POOL_WEIGHT, HUNT_CAP_TIERS } from './data.js';
 import { HUNT_WALLS } from './arenamask.js';
 import { SERVER_MODE } from './buildprofile.js';
 
@@ -228,7 +228,7 @@ export function combatStats(hero) {
   const base = SPLASH[kind] || (m.cleave ? 1 : m.blast ? 0.5 : 0);
   return {
     kind,
-    atk: def.stats.pow * rarityMult(hero.key) * (1 + (hero.level - 1) * 0.1) * (kind === 'slash' ? 1.3 : 1),
+    atk: def.stats.pow * rarityMult(hero.key) * (1 + (hero.level - 1) * 0.1) * (kind === 'slash' ? 1.3 : 1) * mintPower(hero),
     cd: Math.max(0.45, 1.25 - def.stats.bmb * 0.15) * (1 - m.swift / 100),
     crit: 0.1 + def.stats.spd * 0.01 + m.keen / 100,
     critMult: 2 + m.savage / 100,

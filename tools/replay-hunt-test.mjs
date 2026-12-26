@@ -406,7 +406,7 @@ await test('CRY-1557: a leg from FARM_DAYS_FROM on is paid with FARM_DAYS_NEXT, 
   const after = legInput(roster(), FARM_DAYS_FROM, FARM_DAYS_FROM + HOUR, { live: true, ...RULES, realm });
   assert.deepEqual(before.farmDays, FARM.days);
   assert.deepEqual(after.farmDays, FARM_DAYS_NEXT);
-  for (const r of Object.keys(FARM.days)) assert.ok(FARM_DAYS_NEXT[r] < FARM.days[r], r);
+  for (const r of Object.keys(FARM.days)) assert.ok(r === 'common' ? FARM_DAYS_NEXT[r] === FARM.days[r] : FARM_DAYS_NEXT[r] < FARM.days[r], r);
   const mult = spreadOf(0.73);
   const why = (leg) => { const e = { v: ENGINE_V, legs: [leg] }; return checkHour(refsOf(e, replayHour(e), mult), PVP.share).why; };
   assert.equal(why(structuredClone(before)), undefined);

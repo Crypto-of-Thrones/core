@@ -1,7 +1,7 @@
 import { GENESIS, verifyAuditChain, sha256, toHex, utf8, concat, fromHex, REALM_PRIVATE_KIND, showsMask } from './net.js';
 import { DRAW_COUNT_MAX, drawCountOk, QUICKNET, deriveOutcome, fetchRound, roundAt, roundTime, verifyRound, drawRound, actionRound } from './drand.js';
 import { HORSE_BREED_FEE } from './data.js';
-import { BATTERY, PVP, JOUST, JOUST_BASE, JOUST_DAILY, DRAGON_DRAW, HERO_BOX, dragonDrawId, dragonKindAt, summonCost, FUSION, MINT_TIER, mintCost, mintPrice } from './data.js';
+import { BATTERY, PVP, JOUST, JOUST_BASE, JOUST_DAILY, DRAGON_DRAW, HERO_BOX, dragonDrawId, dragonKindAt, summonCost, FUSION, MINT_TIER, MINT200, isMint200, mint200Cost, mintCost, mintPrice } from './data.js';
 import { roundCot, spendBase, PRICE_FACTOR } from './realmlive.js';
 import { normalizePity, summonBatch, emptyPity } from './summon.js';
 import { RARITIES, DUNGEON } from './data.js';
@@ -37,6 +37,7 @@ import { cvAfterCutOf, ARK_REBASE_TOK_PER_SOL } from './data.js';
 import { WORKYARD, YARDS, LEVEL_TARGETS, levelCost as yardLevelCost } from './workyard.js';
 import { normalizeWorkyard, hireBlock, hireWorker, collectBlock, collectYard, readyOf as yardReadyOf, levelOf as yardLevelOf, raiseLevel, WALL_WOOD, buildWall, wallBlock, levelBlock } from './workyard.js';
 import { postBlock, postWorker, unpostBlock, unpostWorker, headsOf as yardHeadsOf, HIRE_UNTIL } from './workyard.js';
+import { buryCrew, workerDies } from './workyard.js';
 import { wheelItems, wedgeAt, LOGIN, FIRSTS, dropItems, WHEEL_ALL_MAX, WHEEL_BEFORE_CRY1260, FIRSTS_BEFORE_CRY1260 } from './claims.js';
 import { chestPick, CHEST_PICK } from './tasks.js';
 import { taxOf } from './marketrules.js';
@@ -48,7 +49,7 @@ import { spreadOf, HUNT_MULT, AWAY_MAX_S } from './huntsim.js';
 import { AWAY_MIN_PAY_S } from './huntsim.js';
 import { checkHour, checkLive, splitWhy, roiBoundsOk, fightRepeated, isFarmDaysTable0, legHeroesBad, FORGIVE_REVEAL_UNTIL } from './huntengine.js';
 import { runLeg } from './huntengine.js';
-import { DEATH_FROM, DEATH_FARM, REPAIR_COT, bornOf, diesAt, farmedOf, inheritLife } from './mercdeath.js';
+import { DEATH_FROM, bornOf, deathFarmOf, diesAt, farmedOf, inheritLife, repairCotOf } from './mercdeath.js';
 import { potRound, repairPotions } from './data.js';
 import { replayHour } from './huntengine.js';
 import { legEnergyBreaks, legEnergyAfter } from './huntengine.js';
@@ -68,7 +69,7 @@ import { ALL_SLOTS, gearDef, SLOTS } from './gear.js';
 import { GEAR, JEWELRY, HORSES, LEVEL_MAX } from './data.js';
 import { HEROES } from './data.js';
 import { horseDef, horsePower, HORSE_RARITIES, FUSED_HORSES } from './horses.js';
-import { drawSeed, playJoust, joustGearRefs, foesOf, ratingAfter, JOUST_SIZE, freshArena } from './joust.js';
+import { drawSeed, playJoust, joustGearRefs, foeRow, mintOfRow, foesOf, ratingAfter, JOUST_SIZE, freshArena } from './joust.js';
 import { luckRoll, FIELD_LUCK_RULES, FIELD_LUCK_SINCE } from './fieldluck.js';
 import { FIELD_LUCK, PVP_COUNTED_FLAT_BASE } from './data.js';
 import { indexOnly } from './realmlive.js';
@@ -128,14 +129,17 @@ const dataOf = (e) => {
 export { DRAW_COUNT_MAX };
 export const countOk = drawCountOk;
 
+const smallBars = (x) => x.kind === 'summon' && dataOf(x).refs?.mint === MINT200.id;
+
 export async function pityBroken(rev, rr, entries, info = QUICKNET) {
+  const small = rr?.mint === MINT200.id && dataOf(rev).kind === 'summon';
   const prev = entries
-    .filter((x) => x.seq < rev.seq && dataOf(x).refs?.pityBefore !== undefined && dataOf(x).draw?.randomness)
+    .filter((x) => x.seq < rev.seq && smallBars(x) === small && dataOf(x).refs?.pityBefore !== undefined && dataOf(x).draw?.randomness)
     .sort((a, b) => b.seq - a.seq)[0];
   if (!prev) return firstPityBroken(rev, rr, entries);
   if (entries.some((x) => x.kind === 'account_reset' && x.seq > prev.seq && x.seq < rev.seq)) return firstPityBroken(rev, rr, entries);
   const between = entries.filter((x) => x.seq > prev.seq && x.seq < rev.seq);
-  if (between.some((x) => x.kind !== 'heroDeath' && Array.isArray(dataOf(x).refs?.heroes) && dataOf(x).refs.pityBefore === undefined)) return null;
+  if (!small && between.some((x) => x.kind !== 'heroDeath' && Array.isArray(dataOf(x).refs?.heroes) && dataOf(x).refs.pityBefore === undefined)) return null;
   const pd = dataOf(prev);
   const rule = Object.hasOwn(RULES, pd.kind) ? RULES[pd.kind] : null;
   if (!rule?.after) return null;
@@ -163,7 +167,7 @@ function firstPityBroken(rev, rr, entries) {
     const d = dataOf(x);
     if (x.redacted === true || x.kind === 'account_reset' || x.kind === 'accountMoveIn') return null;
     if (d.v === undefined && Number.isSafeInteger(d.round) && typeof d.randomness === 'string') return null;
-    if (d.stage === 'reveal' && Array.isArray(d.refs?.heroes) && d.refs.pityBefore === undefined) return null;
+    if (!smallBars(rev) && d.stage === 'reveal' && Array.isArray(d.refs?.heroes) && d.refs.pityBefore === undefined) return null;
   }
   return json(normalizePity(rr.pityBefore)) !== json(emptyPity());
 }
@@ -502,7 +506,7 @@ const JOUST_GEAR_MAX = (() => {
 
 function joustSquadOk(s, gear) {
   if (!Array.isArray(s) || s.length < 1 || s.length > JOUST_SIZE) return false;
-  if (!s.every((x) => Array.isArray(x) && Object.hasOwn(HEROES, x[1]) && Number.isSafeInteger(x[2]) && x[2] >= 1 && x[2] <= LEVEL_MAX[HEROES[x[1]].rarity])) return false;
+  if (!s.every((x) => Array.isArray(x) && (x.length === 3 || (x.length === 4 && x[3] === MINT200.id)) && Object.hasOwn(HEROES, x[1]) && Number.isSafeInteger(x[2]) && x[2] >= 1 && x[2] <= LEVEL_MAX[HEROES[x[1]].rarity])) return false;
   if (gear !== undefined && !(Array.isArray(gear) && gear.length === s.length && gear.every((g) => g == null
     || (Array.isArray(g) && (g.length === 3 || g.length === 4) && g.every((v, i) => Number.isSafeInteger(v) && v >= 0 && v <= JOUST_GEAR_MAX[i]))))) return false;
   if (!s.every((x) => typeof x[0] === 'string' && x[0] !== '')) return false;
@@ -774,12 +778,12 @@ export function jobActOk(act, entries) {
   if (act.kind === 'dungeonSend' || act.kind === 'voyageSend') {
     const shape = jobSendShapeOk(act);
     if (shape !== true) return shape;
-    parts = [jobPartyFreeOk(act, entries), jobPartyHeldOk(act, entries), ...(act.kind === 'voyageSend' ? [voyageBoatOk(act, entries), voyageBoatHeldOk(act, entries)] : [])];
+    parts = [mint200ToldOk(heroIdsOf(dataOf(act).refs?.party).map((id) => [id, false]), act, entries), jobPartyFreeOk(act, entries), jobPartyHeldOk(act, entries), ...(act.kind === 'voyageSend' ? [voyageBoatOk(act, entries), voyageBoatHeldOk(act, entries)] : [])];
   } else if (act.kind === 'farmWorker') {
     const a = dataOf(act).refs || {};
     const trade = a.heroesIn !== undefined;
     parts = [!Number.isFinite(act.ts) ? null : trade ? act.ts >= WORKER_TRADE_FROM && workerTradeOk(a) && workerTradeEraOk(a, act.ts) : act.ts < FARM_SUMMON_UNTIL || act.ts >= FARM_SUMMON_AGAIN];
-    if (trade && parts[0]) parts.push(tradeHeldOk(act, entries));
+    if (trade && parts[0]) parts.push(tradeHeldOk(act, entries), mint200ToldOk(heroIdsOf(a.heroesIn).map((id) => [id, false]), act, entries));
   }
   else if (act.kind === 'farmFish') parts = [farmFishTaskOk(act, entries)];
   else if (act.kind === 'farmAutoFish') parts = [farmAutoTripsOk(act, entries)];
@@ -788,13 +792,18 @@ export function jobActOk(act, entries) {
 }
 
 const LAKE_HAULS = new Set(Object.keys(HOMESTEAD.workers).map((rarity) => taskYield('lake', 'fish', rarity)));
+export const MINT200_FROM = Date.UTC(2026, 11, 26, 3);
+const MINT200_ORDER_GRACE_MS = 30 * 60e3;
+export const mint200Late = (act) => { const d = dataOf(act); return d.refs?.mint === MINT200.id && d.chain?.amount !== undefined && !(act.ts < MINT200.until + MINT200_ORDER_GRACE_MS); };
+const refTier = (r) => (r?.mint === MINT200.id || r?.mint === MINT_TIER.id ? r.mint : 0);
 export const RULES = {
   summon: {
     act: true,
     count: (a, r) => 3 * r.n,
     check: (u, a, r, extra, draw, ctx) => {
       if (!Number.isSafeInteger(a.n) || a.n !== r.n) return false;
-      if (ctx?.act && dataOf(ctx.act).from !== 'card' && (a.mint === MINT_TIER.id) !== (r.mint === MINT_TIER.id)) return false;
+      if (ctx?.act && dataOf(ctx.act).from !== 'card' && refTier(a) !== refTier(r)) return false;
+      if (ctx?.act && dataOf(ctx.act).from === 'card' && r.mint === MINT200.id) return false;
       const n = r.n;
       const res = summonBatch(n, normalizePity(r.pityBefore), slice(u, 0, 2 * n));
       return res.length === r.heroes.length && res.every((x, i) => x.key === r.heroes[i][1] && (u[2 * n + i] < BATTERY.chance) === r.heroes[i][2]);
@@ -1124,14 +1133,17 @@ export const RULES = {
     act: true,
     count: () => 1,
     check: (u, a, r, extra, draw, ctx) => {
+      if (a.side !== undefined && a.match === undefined) return false;
       if (r.cancelled) return a.match !== undefined && r.match === a.match && r.side === a.side && r.seed === undefined && r.won === undefined && r.pay === undefined && noChestPay(ctx);
       const seed = drawSeed(u[0]);
       if (r.seed !== seed || !joustSquadOk(a.squad, a.gear)) return false;
       if ((a.match !== undefined || a.elo !== undefined) && !(Array.isArray(a.foes) && a.foes.length === 1)) return false;
-      const squad = a.squad.map(([id, key, level], i) => {
+      if (ctx?.act && !(a.side === 'b' && a.match !== undefined) && !mint200ToldOk(a.squad.map((x) => [x[0], x[3] === MINT200.id]), ctx.act, ctx.entries)) return false;
+      if (ctx?.act?.ts < MINT200_FROM && [...a.squad.map((x) => x[3]), ...(Array.isArray(a.foes) ? a.foes : []).flatMap((f) => (f?.squad || []).map((x) => x?.[2]))].includes(MINT200.id)) return false;
+      const squad = a.squad.map(([id, key, level, mint], i) => {
         const g = a.gear?.[i];
         const gear = g && g.some(Boolean) ? { atk: g[0], def: g[1], hp: g[2], ...(g.length > 3 && g[3] ? { spd: g[3] } : {}) } : null;
-        return { id, key, level, ...(gear ? { gear } : {}) };
+        return { id, key, level, ...mintOfRow(mint), ...(gear ? { gear } : {}) };
       });
       const { rival, gearB, res } = playJoust(seed, a.rating, squad, heroPower, Array.isArray(a.foes) ? foesOf(a.foes) : undefined);
       const b = a.side === 'b';
@@ -1151,8 +1163,8 @@ export const RULES = {
       if (a.foeWin !== undefined && !(a.match !== undefined && !a.free && a.win !== undefined && typeof a.foeEntry === 'string' && a.foeEntry !== '' && Number.isSafeInteger(a.foeWin) && a.foeWin >= 0 && a.foeWin <= joustWinCap(ctx, draw, ctx?.info))) return false;
       const win = (a.win ?? milli(JOUST_BASE.winBefore)) + (a.foeWin ?? 0);
       const met = b
-        ? { name: a.name, rating: a.rating, squad: squad.map((h) => [h.key, h.level]), ...joustGearRefs(squad.map((h) => h.gear || null)) }
-        : { name: rival.name, rating: rival.rating, squad: rival.squad.map((h) => [h.key, h.level]), ...joustGearRefs(gearB) };
+        ? { name: a.name, rating: a.rating, squad: squad.map(foeRow), ...joustGearRefs(squad.map((h) => h.gear || null)) }
+        : { name: rival.name, rating: rival.rating, squad: rival.squad.map(foeRow), ...joustGearRefs(gearB) };
       const ok = won === r.won && res.rounds === r.rounds && r.rating === rating && r.pay === (won ? win : 0) && json(met) === json(r.rival);
       return ok && told === null ? null : ok;
     },
@@ -2594,6 +2606,7 @@ function workyardRefsOk(a) {
 
 function workyardStepOk(r, a, ts, stock = false, hall = null) {
   if (!workyardRefsOk(a)) return false;
+  buryCrew(r, ts);
   if (a.do === 'hire') {
     if (hireBlock(r, a.yard) || a.from !== r.yards[a.yard].workers) return false;
     hireWorker(r, a.yard, ts);
@@ -2606,9 +2619,10 @@ function workyardStepOk(r, a, ts, stock = false, hall = null) {
   }
   if (a.do === 'post') {
     if (postBlock(r, a.yard, a.worker, a.rarity) || a.from !== yardHeadsOf(r.yards[a.yard])) return false;
-    if (hall?.known && (hall.staff.get(a.worker) !== a.rarity || hall.farm.has(a.worker))) return false;
+    const w = hall?.staff.get(a.worker);
+    if (hall?.known && (w?.rarity !== a.rarity || hall.farm.has(a.worker) || ts >= workerDies(w.born))) return false;
     if (hall && !hall.known) hall.blind = true;
-    postWorker(r, a.yard, a.worker, a.rarity, ts);
+    postWorker(r, a.yard, a.worker, a.rarity, ts, w?.born);
     return true;
   }
   if (a.do === 'unpost') {
@@ -2678,7 +2692,7 @@ function hallMove(x, hall) {
   if (x.kind === 'farmWorker') {
     if (d.stage !== 'reveal' || !Array.isArray(refs.workers)) return;
     for (const w of refs.workers) {
-      if (Array.isArray(w) && typeof w[0] === 'string' && Object.hasOwn(WORKYARD.rarity, w[1]) && !hall.staff.has(w[0])) hall.staff.set(w[0], w[1]);
+      if (Array.isArray(w) && typeof w[0] === 'string' && Object.hasOwn(WORKYARD.rarity, w[1]) && !hall.staff.has(w[0])) hall.staff.set(w[0], { rarity: w[1], born: x.ts });
     }
     return;
   }
@@ -2848,7 +2862,8 @@ function rushCharge(system, a, d, act) {
 }
 
 const PRICES = {
-  summon: (a, d, act) => (d.from === 'card' ? waived(act, a.cards?.left >= 0 && Number.isFinite(a.cards.left)) : milli(a.n * priced(a.mint === MINT_TIER.id && (d.from !== 'war' || a.war === 'new') ? mintCost() : summonCost(), d))),
+  summon: (a, d, act) => (a.mint === MINT200.id ? ((d.from === 'wallet' || d.from === 'chest') && a.war === undefined && act?.ts >= MINT200_FROM && (act.ts < MINT200.until || d.chain?.amount !== undefined) ? milli(a.n * priced(mint200Cost(), d)) : NaN)
+    : d.from === 'card' ? waived(act, a.cards?.left >= 0 && Number.isFinite(a.cards.left)) : milli(a.n * priced(a.mint === MINT_TIER.id && (d.from !== 'war' || a.war === 'new') ? mintCost() : summonCost(), d))),
   train: (a, d, act) => (a.free ? waived(act, voucherSpent(a, 'train')) : milli(priced(trainCost(a.stat), d))),
   spinBuy: (a, d) => {
     const m = /^spins:(\d{1,2})$/.exec(typeof a.item === 'string' ? a.item : '');
@@ -2870,8 +2885,8 @@ const PRICES = {
     const before = milli(priced(spendBase(DUEL_PAID_BASE.entry), d));
     return duelBeforeFreeCut(act) && chargeOf(d) === before ? before : milli(priced(DUEL.entry, d));
   },
-  fusion: (a, d) => (a.mint === MINT_TIER.id && d.from === 'war' ? NaN
-    : milli(a.fusions * mintPrice(priced(FUSION.cost[a.rarity], d), a.mint === MINT_TIER.id ? a : null))),
+  fusion: (a, d) => (refTier(a) && d.from === 'war' ? NaN
+    : milli(a.fusions * mintPrice(priced(FUSION.cost[a.rarity], d), refTier(a) ? a : null))),
   heroBox: (a, d, act) => (a.price === undefined && heroBoxBeforePriceRef(act) ? a.boxes * milli(priced(HERO_BOX.price, d))
     : a.price === priced(HERO_BOX.price, d) ? a.boxes * milli(a.price) : NaN),
   pvpReroll: (a, d, act) => {
@@ -3221,7 +3236,11 @@ export function grantActWhy(e, d, entries, era = (x) => stampEra(x, entries)) {
       return e.ts >= NOVICE_ONE_FROM && earlier((y) => y.tier === r.tier) >= 1 ? 'bound' : null;
     }
     case 'heroStake': return heroStakeChainOk(e, entries) === false ? 'bound' : null;
-    case 'joust': return r.queue === 'join' && Array.isArray(r.squad) && (heroIdsOf(r.squad).length !== r.squad.length || heroesHeldOk(heroIdsOf(r.squad), e.seq, entries) === false) ? 'bound' : null;
+    case 'joust': {
+      if (r.queue === 'join' && Array.isArray(r.squad) && (heroIdsOf(r.squad).length !== r.squad.length || heroesHeldOk(heroIdsOf(r.squad), e.seq, entries) === false)) return 'bound';
+      const rows = r.queue === 'join' ? r.squad : r.team;
+      return Array.isArray(rows) && !mint200ToldOk(rows.map((x) => [x?.[0], x?.[3] === MINT200.id]), e, entries) ? 'bound' : null;
+    }
     case 'horseBreed': {
       if (d.stage !== 'act' || !(e.ts >= HORSE_FEE_FROM) || d.from === undefined) return null;
       const base = milli(priced(Object.hasOwn(HORSE_BREED_FEE, r.rarity) ? HORSE_BREED_FEE[r.rarity] : 0, d));
@@ -4085,35 +4104,9 @@ export function fusionTierOk(act, entries) {
   const a = dataOf(act).refs || {};
   const ids = heroIdsOf(a.heroesIn);
   if (!ids.length) return null;
-  const want = a.mint === MINT_TIER.id;
-  const ix = holdIndex(entries);
-  const start = holdFrom(ix, act.seq);
-  if (start === undefined) return null;
-  const bySeq = new Map(entries.map((x) => [x.seq, x]));
-  const textOf = (x) => (typeof x.data === 'string' ? x.data : JSON.stringify(x.data));
-  const fixes = entries.filter((x) => x.kind === 'adminAdjust' && x.seq > start && x.seq < act.seq).map((x) => ({ seq: x.seq, text: textOf(x) }));
-  const fusionActs = new Map();
-  for (const y of entries) {
-    if (y.kind !== 'fusion' || y.seq <= start || y.seq >= act.seq) continue;
-    const yd = dataOf(y);
-    if (yd.stage !== 'act' || typeof yd.actionId !== 'string') continue;
-    fusionActs.set(yd.actionId, fusionActs.has(yd.actionId) || y.redacted === true ? null : y);
-  }
-  const tierOf = (id) => {
-    const give = lastMintGive(ix, bySeq, id, start, act.seq);
-    const x = give && bySeq.get(give.seq);
-    if (!x || x.redacted === true) return undefined;
-    if (fixes.some((f) => f.seq > x.seq && f.text.includes(`"${id}"`))) return undefined;
-    const d = dataOf(x);
-    let mint;
-    if (x.kind === 'summon' && d.stage === 'reveal') mint = d.refs?.mint === MINT_TIER.id;
-    else if (x.kind === 'fusion' && d.stage === 'reveal') {
-      const made = fusionActs.get(d.actionId);
-      if (!made || made.seq > x.seq) return undefined;
-      mint = dataOf(made).refs?.mint === MINT_TIER.id;
-    } else return undefined;
-    return mint || (Number.isFinite(act.ts) && act.ts >= MINT_TIER.convertAt);
-  };
+  const want = refTier(a);
+  const tierOf = heroTiers(act, entries);
+  if (!tierOf) return null;
   let told = true;
   for (const id of ids) {
     const t = tierOf(id);
@@ -4121,6 +4114,58 @@ export function fusionTierOk(act, entries) {
     else if (t !== want) return false;
   }
   return told ? true : null;
+}
+
+function heroTiers(act, entries, buys = false) {
+  const ix = holdIndex(entries);
+  const start = holdFrom(ix, act.seq);
+  if (start === undefined) return null;
+  const { bySeq, adjusts, fusions } = tierRows(entries);
+  const textOf = (x) => (typeof x.data === 'string' ? x.data : JSON.stringify(x.data));
+  const fixes = adjusts.filter((x) => x.seq > start && x.seq < act.seq).map((x) => ({ seq: x.seq, text: textOf(x) }));
+  const fusionActs = new Map();
+  for (const y of fusions) {
+    if (y.seq <= start || y.seq >= act.seq) continue;
+    const yd = dataOf(y);
+    if (yd.stage !== 'act' || typeof yd.actionId !== 'string') continue;
+    fusionActs.set(yd.actionId, fusionActs.has(yd.actionId) || y.redacted === true ? null : y);
+  }
+  return (id) => {
+    const give = lastMintGive(ix, bySeq, id, start, act.seq, buys);
+    const x = give && bySeq.get(give.seq);
+    if (!x || x.redacted === true) return undefined;
+    if (fixes.some((f) => f.seq > x.seq && f.text.includes(`"${id}"`))) return undefined;
+    const d = dataOf(x);
+    let mint;
+    if (x.kind === 'summon' && d.stage === 'reveal') mint = refTier(d.refs);
+    else if (x.kind === 'fusion' && d.stage === 'reveal') {
+      const made = fusionActs.get(d.actionId);
+      if (!made || made.seq > x.seq) return undefined;
+      mint = refTier(dataOf(made).refs);
+    } else if (x.kind === 'marketBuy' && d.refs?.got === id && d.refs.goods?.hero && typeof d.refs.goods.hero === 'object') mint = refTier(d.refs.goods.hero);
+    else return undefined;
+    return mint || (Number.isFinite(act.ts) && act.ts >= MINT_TIER.convertAt ? MINT_TIER.id : 0);
+  };
+}
+
+const tierRowLists = new WeakMap();
+function tierRows(entries) {
+  const had = tierRowLists.get(entries);
+  if (had && had.n === entries.length) return had;
+  const out = {
+    n: entries.length,
+    bySeq: new Map(entries.map((x) => [x.seq, x])),
+    adjusts: entries.filter((x) => x.kind === 'adminAdjust'),
+    fusions: entries.filter((x) => x.kind === 'fusion'),
+  };
+  tierRowLists.set(entries, out);
+  return out;
+}
+
+function mint200ToldOk(rows, act, entries) {
+  if (!act || !(act.ts >= MINT200_FROM) || !rows.length) return true;
+  const tierOf = heroTiers(act, entries || [], true);
+  return !tierOf || rows.every(([id, small]) => { const t = tierOf(id); return t === undefined || (t === MINT200.id) === small; });
 }
 
 export function fusionHeldOk(act, entries) {
@@ -4307,8 +4352,8 @@ function legsChainOk(rev, r, entries) {
 
 const LIFE_RESET_KINDS = new Set(['account_reset', 'accountMoveIn']);
 const lifeIndexes = new WeakMap();
-const lifeRowOk = (x, at) => Array.isArray(x) && (x.length === 2 || (x.length === 3 && Number.isFinite(x[2]) && x[2] > 0 && x[2] <= at - DEATH_FROM + TS_BACK_SLACK_MS))
-  && (x[0] === null || Number.isFinite(x[0])) && Number.isFinite(x[1]) && x[1] >= 0 && x[1] <= DEATH_FARM;
+const lifeRowOk = (x, at, limit) => Array.isArray(x) && (x.length === 2 || (x.length === 3 && Number.isFinite(x[2]) && x[2] > 0 && x[2] <= at - DEATH_FROM + TS_BACK_SLACK_MS))
+  && (x[0] === null || Number.isFinite(x[0])) && Number.isFinite(x[1]) && x[1] >= 0 && x[1] <= limit;
 function lifeIndex(entries) {
   const had = lifeIndexes.get(entries);
   if (had && had.n === entries.length) return had;
@@ -4327,6 +4372,9 @@ function lifeIndex(entries) {
   const expect = new Map();
   const claims = new Map();
   const fusedBy = new Map();
+  const tiers = new Map();
+  const heroAt = (id, key) => ({ key, mint: tiers.get(id) });
+  const tierFits = (h, was) => (!was && !tiers.has(h?.id)) || (tiers.get(h.id) === MINT200.id) === isMint200(h);
   const repairs = new Map();
   const fail = (seq) => acts.set(seq, false);
   const net = (farmed, id, key, at, use = false) => {
@@ -4334,7 +4382,7 @@ function lifeIndex(entries) {
     if (!list) return farmed;
     const n = list.filter((ts) => ts <= at).length;
     if (use && n) repairs.set(id, list.filter((ts) => ts > at));
-    return Math.max(0, farmed - n * (REPAIR_COT[HEROES[key]?.rarity] || 0));
+    return Math.max(0, farmed - n * repairCotOf(heroAt(id, key)));
   };
   const reveals = new Set(revealRows(entries));
   const same = (a, b) => bornOf(a) === bornOf(b);
@@ -4346,19 +4394,24 @@ function lifeIndex(entries) {
     let untold = 0;
     for (const id of ids) {
       const key = (life.get(id) ?? expect.get(id))?.key;
-      const n = typeof key === 'string' && Object.hasOwn(HEROES, key) ? repairPotions({ key }, at) : undefined;
+      const n = typeof key === 'string' && Object.hasOwn(HEROES, key) ? repairPotions(heroAt(id, key), at) : undefined;
       if (Number.isFinite(n)) cost += n;
       else untold++;
     }
     return untold ? r.potions >= potRound(cost + 0.1 * untold) - 1e-6 : Math.abs(r.potions - potRound(cost)) < 1e-6;
   };
   for (const x of [...entries].sort((a, b) => a.seq - b.seq)) {
-    if (LIFE_RESET_KINDS.has(x.kind) || (x.redacted === true && (reveals.has(x) || x.kind === 'repair'))) { life.clear(); expect.clear(); claims.clear(); repairs.clear(); continue; }
+    if (LIFE_RESET_KINDS.has(x.kind) || (x.redacted === true && (reveals.has(x) || x.kind === 'repair'))) {
+      life.clear(); expect.clear(); claims.clear(); repairs.clear();
+      if (LIFE_RESET_KINDS.has(x.kind)) tiers.clear();
+      continue;
+    }
     if (x.redacted === true) continue;
     if (Number.isFinite(x.ts)) for (const [id, key] of mints.get(x.seq) || []) if (!life.has(id) && !expect.has(id)) expect.set(id, { farmed: 0, bornMax: x.ts + MINT_BORN_SLACK_MS, key });
     let d;
     try { d = dataOf(x); } catch { continue; }
     const r = d?.refs || {};
+    if (smallBars(x)) for (const [id] of mints.get(x.seq) || []) tiers.set(id, MINT200.id);
     if (x.kind === 'repair' && d.stage === 'act') {
       if (x.ts >= DEATH_FROM && Array.isArray(r.ids)) {
         const ids = [...new Set(r.ids)];
@@ -4371,29 +4424,36 @@ function lifeIndex(entries) {
       const g = r.goods?.hero;
       const was = g && typeof g === 'object' && typeof g.id === 'string' ? life.get(g.id) ?? expect.get(g.id) : undefined;
       if (was && (farmedOf(g) < net(was.farmed, g.id, was.key, x.ts) - 1e-6 || !bornFits(g.born, was))) fail(x.seq);
+      if (g && typeof g === 'object' && !tierFits(g, was)) fail(x.seq);
       continue;
     }
     if (x.kind === 'fusion' && d.stage === 'act') {
       const ins = Array.isArray(r.heroesIn) ? r.heroesIn : [];
       if (r.lives === undefined) { if (Number.isFinite(x.ts) && x.ts >= DEATH_FROM) fail(x.seq); continue; }
-      if (!Array.isArray(r.lives) || r.lives.length !== ins.length || !r.lives.every((v) => lifeRowOk(v, x.ts))) { fail(x.seq); continue; }
+      if (!Array.isArray(r.lives) || r.lives.length !== ins.length || !r.lives.every((v) => lifeRowOk(v, x.ts, deathFarmOf(r)))) { fail(x.seq); continue; }
       ins.forEach((id, i) => {
         const [born, farmed] = r.lives[i];
         const was = life.get(id) ?? expect.get(id);
+        if (tiers.has(id) && !tierFits({ id, mint: r.mint }, was)) fail(x.seq);
         if (was && (farmed < net(was.farmed, id, was.key, x.ts) - 1e-6 || !bornFits(born, was))) fail(x.seq);
         claims.set(id, { farmed, born, at: x.ts, seq: x.seq });
       });
-      if (typeof d.actionId === 'string') fusedBy.set(d.actionId, { ins, lives: r.lives });
+      if (typeof d.actionId === 'string') fusedBy.set(d.actionId, { ins, lives: r.lives, mint: refTier(r) });
       continue;
     }
     if (x.kind === 'fusion' && d.stage === 'reveal') {
       const f = fusedBy.get(d.actionId);
-      if (f && Array.isArray(r.heroesOut)) r.heroesOut.forEach((id, j) => { if (typeof id === 'string') expect.set(id, { ...inheritLife(f.lives.slice(j * FUSION.size, (j + 1) * FUSION.size)), key: r.results?.[j]?.key }); });
+      if (f && Array.isArray(r.heroesOut)) r.heroesOut.forEach((id, j) => {
+        if (typeof id !== 'string') return;
+        expect.set(id, { ...inheritLife(f.lives.slice(j * FUSION.size, (j + 1) * FUSION.size), deathFarmOf(f)), key: r.results?.[j]?.key });
+        tiers.set(id, f.mint);
+      });
       continue;
     }
     if (x.kind === 'marketBuy' && r.item === 'hero' && typeof r.got === 'string' && r.goods?.hero && typeof r.goods.hero === 'object') {
       if (!(Number.isFinite(x.ts) && effBorn(r.goods.hero.born) <= effBorn(x.ts))) fail(x.seq);
       expect.set(r.got, { farmed: farmedOf(r.goods.hero), born: bornOf(r.goods.hero.born), key: r.goods.hero.key });
+      tiers.set(r.got, refTier(r.goods.hero));
       continue;
     }
     if (x.kind === 'heroDeath') {
@@ -4408,11 +4468,11 @@ function lifeIndex(entries) {
         if (!was) { told = false; return; }
         const left = net(was.farmed, id, key, x.ts);
         const ok = Math.abs(farmed - left) <= 1e-6 && (was.key === undefined || was.key === key)
-          && (why === 'farm' ? left >= DEATH_FARM - 1e-6 : why === 'days' && left < DEATH_FARM && x.ts >= diesAt({ key, born: was.born }));
+          && (why === 'farm' ? left >= deathFarmOf(heroAt(id, key)) - 1e-6 : why === 'days' && left < deathFarmOf(heroAt(id, key)) && x.ts >= diesAt({ key, born: was.born }));
         if (!ok) fail(x.seq);
       });
       if (!told && !acts.has(x.seq)) acts.set(x.seq, null);
-      for (const id of ids) { life.delete(id); expect.delete(id); repairs.delete(id); }
+      for (const id of ids) { life.delete(id); expect.delete(id); repairs.delete(id); tiers.delete(id); }
       continue;
     }
     if (!reveals.has(x)) continue;
@@ -4422,12 +4482,13 @@ function lifeIndex(entries) {
       for (const h of list) {
         const was = life.get(h?.id) ?? expect.get(h?.id);
         const left = net(was?.farmed ?? 0, h?.id, h?.key, leg.from, true);
-        if (was && (farmedOf(h) < left - 1e-6 || !bornFits(h.born, was))) bad.add(x.seq);
+        if ((was && (farmedOf(h) < left - 1e-6 || !bornFits(h.born, was))) || !tierFits(h, was)) bad.add(x.seq);
       }
       try { runLeg(leg, [...list]); } catch { bad.add(x.seq); continue; }
       for (const h of list) {
         if (h.trial) continue;
         life.set(h.id, { farmed: farmedOf(h), born: h.born, key: h.key });
+        if (isMint200(h)) tiers.set(h.id, h.mint);
         expect.delete(h.id);
         const c = claims.get(h.id);
         if (c && leg.to <= c.at && (net(farmedOf(h), h.id, h.key, c.at) > c.farmed + 1e-6 || !same(h.born, c.born))) fail(c.seq);
@@ -4453,9 +4514,10 @@ function revealRows(entries) {
 }
 
 const MINT_GIVE_KINDS = new Set(['summon', 'fusion', 'trialMint', 'mail', 'mailBox', 'offer', 'claim', 'claimGrant', 'dragonBox', ...REWARD_KINDS]);
-function lastMintGive(ix, bySeq, id, start, seq) {
+function lastMintGive(ix, bySeq, id, start, seq, buys = false) {
   let give;
-  for (const x of ix.heroes.get(id) || []) if (x.n > 0 && x.seq > start && x.seq < seq && MINT_GIVE_KINDS.has(bySeq.get(x.seq)?.kind)) give = x;
+  const makes = (kind) => MINT_GIVE_KINDS.has(kind) || (buys && kind === 'marketBuy');
+  for (const x of ix.heroes.get(id) || []) if (x.n > 0 && x.seq > start && x.seq < seq && makes(bySeq.get(x.seq)?.kind)) give = x;
   return give;
 }
 const FRESH_HERO_KINDS = new Set(['summon', 'offer', 'fusion', ...REWARD_KINDS]);
@@ -6180,6 +6242,7 @@ export async function verifyEntry(e, entries, opts = {}) {
     actSigMasked = act.redacted === true && act.data != null && act.data !== 'null' && ad.chain?.sig === 'hidden';
     if (!actSigMasked && priceOk(act, era(act)) === false) return bad('price', round);
   }
+  if (!masked && act && act.kind === 'summon' && act.redacted !== true && ownRules(dataOf(act)) && mint200Late(act)) { sigOnly = true; sigWhy ||= 'sale time not provable'; }
   if (!masked && act && act.kind === 'heroReroll' && ownRules(dataOf(act)) && dataOf(act).refs?.free !== undefined) {
     const f = act.redacted === true ? null : heroRollFreeOk(act, entries);
     if (f === false) return bad('price', round);
@@ -6193,7 +6256,7 @@ export async function verifyEntry(e, entries, opts = {}) {
   if (!masked && act && act.kind === 'fusion' && act.redacted !== true && ownRules(dataOf(act)) && dataOf(act).stage === 'act') {
     const f = fusionTierOk(act, entries);
     if (f === false) return bad('mint', round);
-    if (f === null && dataOf(act).refs?.mint === MINT_TIER.id) { sigOnly = true; sigWhy ||= 'fusion tier not provable'; }
+    if (f === null && refTier(dataOf(act).refs)) { sigOnly = true; sigWhy ||= 'fusion tier not provable'; }
     if (fusionHeldOk(act, entries) === false) return bad('rule', round);
     const inputs = fusionInputsOk(act, entries);
     if (inputs === false) return bad('rule', round);
