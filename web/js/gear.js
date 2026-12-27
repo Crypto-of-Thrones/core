@@ -7,13 +7,13 @@ import { horseBonus, horsePower, mountOf, isMercKey } from './horses.js';
 export const SLOTS = Object.keys(GEAR_SLOTS);
 
 export const GEAR_UPGRADE = {
-  levels: [10000, 10000, 10000],
+  levels: [1000, 1000, 1000],
   size: 2,
   max: FORGE_MAX,
   slots: 2,
   hours: { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5, mythic: 6 },
   tierMult: 2,
-  cost: { common: 50, uncommon: 100, rare: 150, epic: 200, legendary: 250, mythic: 300 },
+  cost: { common: 5, uncommon: 10, rare: 15, epic: 20, legendary: 25, mythic: 30 },
 };
 
 export const GEAR_UPGRADE_PAID_FROM = Date.UTC(2026, 11, 10, 12, 0);

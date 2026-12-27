@@ -512,6 +512,8 @@ export const castlePriceDropNotice = (date, at = Date.now()) => (at < CASTLE_PRI
   : null);
 for (const c of CASTLES) Object.defineProperty(c, 'price', { enumerable: false, configurable: true, get: () => castlePriceAt(c, priceNow()) });
 export const OUTSIDE_REST = 0.5;
+export const CASTLE_PACE_END = Date.UTC(2026, 11, 27, 3);
+export const castlePaceAt = (c, at) => (at < CASTLE_PACE_END ? c.bonus : 0);
 export const castleFarmMult = (c) => 1 + (c ? c.bonus : 0) / 100;
 export const CASTLE_DROP_BOUGHT_BEFORE = Date.UTC(2026, 11, 26, 3, 0);
 export const CASTLE_MERGE = Object.freeze({ from: Object.freeze([0, 1]), to: 2 });
@@ -567,9 +569,9 @@ export const repairPotions = (h, now) => {
 };
 
 export const WHEEL_PACKS = [
-  { n: 1, price: 7000 },
-  { n: 5, price: 31500 },
-  { n: 15, price: 87000 },
+  { n: 1, price: 700 },
+  { n: 5, price: 3150 },
+  { n: 15, price: 8700 },
 ];
 
 export const FIELD_CAP = 15;
@@ -587,7 +589,7 @@ export const SQUIRE = {
 };
 export const SQUIRE_LIST_BASE = SQUIRE.base;
 
-export const FUSION = { size: 4, cost: { common: 2500, uncommon: 5000, rare: 10000, epic: 25000 }, crit: 0.001, from: ['common', 'uncommon', 'rare', 'epic'] };
+export const FUSION = { size: 4, cost: { common: 250, uncommon: 500, rare: 1000, epic: 2500 }, crit: 0.001, from: ['common', 'uncommon', 'rare', 'epic'] };
 
 export const PVP_COUNTED_FLAT_BASE = 1000;
 export const PVP = {
@@ -693,7 +695,7 @@ export const HERO_RARITIES = {
   ...RARITIES,
 };
 
-export const TRAINING = { cost: { atk: 25000, def: 25000, hp: 25000 }, chance: { start: 100, step: 5, floor: 50 } };
+export const TRAINING = { cost: { atk: 2500, def: 2500, hp: 2500 }, chance: { start: 100, step: 5, floor: 50 } };
 
 export const BATTERY = { chance: 0.1, bonus: 0.5 };
 
@@ -704,7 +706,7 @@ export const GEAR_SLOTS = {
   weapon: { label: t('data.gearSlots.weapon.label', null, 'Weapon'), place: t('data.gearSlots.weapon.place', null, 'Hand'),  icon: 'sword' },
 };
 export const GEAR_POWER = { atk: 3, def: 2, hp: 2 };
-export const GEAR_REPAIR = { days: 10, atPct: 90, maxPick: 100, cost: { common: 20, uncommon: 40, rare: 60, epic: 80, legendary: 100, mythic: 120 } };
+export const GEAR_REPAIR = { days: 10, atPct: 90, maxPick: 100, cost: { common: 2, uncommon: 4, rare: 6, epic: 8, legendary: 10, mythic: 12 } };
 export const GEAR_WEAR_FROM = Date.UTC(2026, 11, 16, 12, 0);
 export const EQUIP_COOL = { hours: 12 };
 export const GEAR = {
@@ -752,13 +754,13 @@ export const HORSES = {
 export const HORSE_POWER = { atk: GEAR_POWER.atk, def: GEAR_POWER.def, spd: 1 };
 
 export const HORSE_BREED = { gen0Breeds: 5, hours: 24, growHours: 24, bays: 3, freeBays: 1 };
-export const HORSE_BREED_FEE = { common: 500, uncommon: 925, rare: 1650, epic: 2575, legendary: 3225 };
+export const HORSE_BREED_FEE = { common: 50, uncommon: 92.5, rare: 165, epic: 257.5, legendary: 322.5 };
 
 export const HORSE_MYTHIC = { name: t('data.horses.mythic', null, 'Starborn Mythsteed'), atk: 25, def: 25, spd: 40, farm: 20 };
 export const HORSE_MYTHIC_FARM20_FROM = Date.UTC(2026, 11, 12, 12);
 export const HORSE_MYTHIC_FARM_OLD = 10;
 export const mythicFarmAt = (ts) => (ts < HORSE_MYTHIC_FARM20_FROM ? HORSE_MYTHIC_FARM_OLD : HORSE_MYTHIC.farm);
-export const HORSE_FUSION = { count: 4, from: 'legendary', to: 'mythic', fee: 50000 };
+export const HORSE_FUSION = { count: 4, from: 'legendary', to: 'mythic', fee: 5000 };
 
 export const GEAR_SET_FARM = { common: 1, uncommon: 2, rare: 3, epic: 4, legendary: 5, mythic: 10 };
 export const GEAR_SET_FROM = Date.UTC(2026, 11, 26);
@@ -766,7 +768,7 @@ export const GEAR_SET_FROM = Date.UTC(2026, 11, 26);
 export const HOMESTEAD = {
   summon: { cost: 2500, batches: [1, 5, 10], start: 0, cap: 100 },
   crew: { cap: 100 },
-  staff: { cost: 500, cap: 100, from: Date.UTC(2026, 11, 26, 3) },
+  staff: { cost: 500, cap: 100, from: Date.UTC(2026, 11, 26, 3), mercsOut: Date.UTC(2026, 11, 26, 12) },
   trade: { rarity: 'common', per: 2, max: 10, worker: 'common' },
   workers: {
     common:    { name: t('data.homestead.worker.common', null, 'Serf'),             speed: 1.0,  yield: 1.0 },
@@ -867,11 +869,11 @@ export const EXPEDITION = {
   tiers: ['common', 'rare', 'epic', 'legendary', 'mythic'],
   freeVoyages: 1,
   boats: {
-    common:    { ship: 1, name: 'Rowboat',       crew: 1, speed: 1.00, price: 5000 },
-    rare:      { ship: 2, name: 'Fishing Sloop', crew: 2, speed: 0.85, price: 25000 },
-    epic:      { ship: 3, name: 'Cog',           crew: 3, speed: 0.70, price: 60000 },
-    legendary: { ship: 5, name: 'Carrack',       crew: 4, speed: 0.55, price: 240000 },
-    mythic:    { ship: 6, name: 'War Galleon',   crew: 7, speed: 0.30, price: 900000 },
+    common:    { ship: 1, name: 'Rowboat',       crew: 1, speed: 1.00, price: 500 },
+    rare:      { ship: 2, name: 'Fishing Sloop', crew: 2, speed: 0.85, price: 2500 },
+    epic:      { ship: 3, name: 'Cog',           crew: 3, speed: 0.70, price: 6000 },
+    legendary: { ship: 5, name: 'Carrack',       crew: 4, speed: 0.55, price: 24000 },
+    mythic:    { ship: 6, name: 'War Galleon',   crew: 7, speed: 0.30, price: 90000 },
   },
   routes: [
     { key: 'r1', numeral: 'I',   name: 'Gullrock Shoals', sea: t('data.expedition.r1.sea', null, 'Calm'), color: '#7bd389', hours: 2,  power: 0,    risk: 5,  haul: 3, odds: [70, 25, 5, 0, 0] },
@@ -881,8 +883,10 @@ export const EXPEDITION = {
     { key: 'r5', numeral: 'V',   name: 'Krakenmaw Deep',  sea: t('data.expedition.r5.sea', null, 'Deadly'), color: '#c07bff', hours: 24, power: 1400, risk: 35, haul: 8, odds: [10, 25, 35, 25, 5] },
   ],
   bonusStep: 200,
-  speedup: { premium: 1.5, minShare: 0.1, step: 0.05, perHour: { voyage: 10000, dungeon: 10000 } },
+  speedup: { premium: 1.5, minShare: 0.1, step: 0.05, perHour: { voyage: 1000, dungeon: 1000 } },
 };
+export const TENTH_CUT_AT = Date.UTC(2026, 11, 29);
+export const boatLotPrice = (tier, start) => EXPEDITION.boats[tier].price * (start < TENTH_CUT_AT ? 10 : 1);
 
 export const GEMS = {
   brinestone: { name: 'Brinestone', tier: 'common',    color: '#8fd1bf' },
@@ -931,7 +935,7 @@ export const JEWELRY = {
 
 export const FORGE = {
   slots: 2,
-  upgrades: [60000, 60000, 60000],
+  upgrades: [6000, 6000, 6000],
   recipes: {
     common:    { gems: { brinestone: 4 },                 minutes: 15,   fee: 0 },
     rare:      { gems: { tidepearl: 4, brinestone: 4 },   minutes: 60,   fee: 0 },
@@ -971,6 +975,32 @@ export const ECONOMY = {
   market: { teamPct: 20, buysPerDay: 0 },
   dev: { coins: 500, kills: 500 },
 };
+
+export const PORT = {
+  from: Date.UTC(2026, 11, 28),
+  eras: [{
+    from: Date.UTC(2026, 11, 28),
+    pay: [50, 100],
+    orders: [
+      [
+        { kind: 'food', key: 'bread', n: 30 }, { kind: 'food', key: 'grilled', n: 25 }, { kind: 'food', key: 'pottage', n: 19 }, { kind: 'food', key: 'stew', n: 13 },
+        { kind: 'food', key: 'bread', n: 30 }, { kind: 'food', key: 'grilled', n: 25 }, { kind: 'food', key: 'pottage', n: 19 },
+      ],
+      [
+        { kind: 'food', key: 'beer', n: 10 }, { kind: 'food', key: 'clothes', n: 10 }, { kind: 'food', key: 'beer', n: 10 }, { kind: 'food', key: 'clothes', n: 10 },
+        { kind: 'food', key: 'beer', n: 10 }, { kind: 'food', key: 'clothes', n: 10 }, { kind: 'food', key: 'beer', n: 10 },
+      ],
+    ],
+  }],
+};
+export const portShip = (now) => Math.floor(now / 86400e3);
+const portEra = (now) => PORT.eras.findLast((e) => now >= e.from) || PORT.eras[0];
+export function portOrders(now) {
+  const era = portEra(now);
+  const day = portShip(now) - portShip(era.from);
+  return era.orders.map((list) => list[((day % list.length) + list.length) % list.length]);
+}
+export const portPay = (now) => portEra(now).pay;
 
 export const MARKET = {
   rarities: ['epic', 'legendary', 'mythic'],
@@ -1075,7 +1105,7 @@ export const REFERRAL_EVENT = {
   vassalCap: 2000,
   rules: [
     { kind: 'summon',  icon: 'chest',  label: 'Mercenary Summon',   pts: '+25 pts',        per: SUMMON_COST, value: 25 },
-    { kind: 'hero',    icon: 'shield', label: 'Hero Box',           pts: '+25 pts',        per: HERO_BOX.price, value: 25 },
+    { kind: 'hero',    icon: 'shield', label: 'Hero Box',           pts: '+25 pts',        per: SUMMON_COST, value: 25 },
     { kind: 'other',   icon: 'coin',   label: 'Other spends',       pts: '1 pt / 1,000',   per: 1000, value: 1 },
   ],
   notes: [

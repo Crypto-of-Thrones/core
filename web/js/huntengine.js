@@ -1,5 +1,5 @@
-import { DEATH_FROM, deathFarmOf, deathOf, bookFarm } from './mercdeath.js';
-import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, castleFarmMult, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, MINT200, isMint200, mythicFarmAt, GEAR_SET_FARM, GEAR_SET_FROM, FARM_DAYS_FROM, FARM_DAYS_NEXT } from './data.js';
+import { DEATH_FROM, castleLifeMult, deathFarmOf, deathOf, bookFarm } from './mercdeath.js';
+import { CASTLES, HEROES, HORSES, FARM, FARM_BASE_DAYS, FARM_ROI, LEVEL_MAX, CASTLE_PACE_END, castleFarmMult, castlePaceAt, maxShieldOf, mintConvert, shieldFarmMult, legMintMult, MINT_TIER, MINT200, isMint200, mythicFarmAt, GEAR_SET_FARM, GEAR_SET_FROM, FARM_DAYS_FROM, FARM_DAYS_NEXT } from './data.js';
 import { isTrial } from './trial.js';
 import { OIL_PAY, maxEnergyOf } from './hunt.js';
 import { FIGHT_HOUR, FIGHT_DAILY } from './promos.js';
@@ -44,6 +44,18 @@ export function holdStartOf(withdrawals, heroes, at = Infinity) {
 export const holdFarmAt = (from, holdFrom) => from >= HOLD_FARM.from && Number.isFinite(holdFrom) && from - holdFrom >= HOLD_FARM.days * 864e5;
 
 export const LIVE_FLOOR_UNTIL = Date.UTC(2026, 10, 13, 12);
+
+export const VERIFIER_TYPES_FROM = Date.UTC(2026, 11, 27);
+export const typesDue = (at) => Number.isFinite(at) && at >= VERIFIER_TYPES_FROM;
+
+export const HUNT_CREDITS = Object.freeze(['chest', 'war', 'roiCut', 'roiVault', 'live.earned', 'live.war', 'schoolCut.roiCut', 'schoolCut.roiVault']);
+
+export const creditsWhole = (refs, paths) => paths.every((path) => {
+  const v = path.split('.').reduce((o, k) => o?.[k], refs);
+  return v === undefined || (Number.isSafeInteger(v) && v >= 0);
+});
+
+const LEG_FLAGS = ['live', 'autoSend', 'keep', 'hunger', 'squire', 'squireRest', 'castleRarity', 'shieldFarm', 'squireFarm', 'castleFarm', 'squireKill', 'hungerHunt', 'hungerSlow', 'mintNoE'];
 
 export const LIVE_AHEAD = Object.freeze([
   Object.freeze({ actionId: 'ac4d9e99-134b-42eb-95b5-b0fe7350861c', from: Date.UTC(2026, 10, 28, 9), chest: 2, war: 1 }),
@@ -91,8 +103,8 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, ca
     ...(paid === 0 ? { paid: 0 } : {}),
     realm: { emission: realm?.emission ?? REALM_LIVE.emission, index: realm?.index ?? REALM_LIVE.index },
     castle: Number.isInteger(castle) && CASTLES[castle] ? castle : -1,
-    ...(Number.isInteger(castle) && CASTLES[castle] ? { castleBonus: CASTLES[castle].bonus } : {}),
-    ...(CASTLES[castle] && Number.isInteger(castle2) && CASTLES[castle2] && from >= CASTLE2_FROM ? { castle2, castle2Bonus: CASTLES[castle2].bonus } : {}),
+    ...(Number.isInteger(castle) && CASTLES[castle] ? { castleBonus: castlePaceAt(CASTLES[castle], from) } : {}),
+    ...(CASTLES[castle] && Number.isInteger(castle2) && CASTLES[castle2] && from >= CASTLE2_FROM ? { castle2, castle2Bonus: castlePaceAt(CASTLES[castle2], from) } : {}),
     farmDays: { ...(from >= FARM_DAYS_FROM ? FARM_DAYS_NEXT : realm?.farmDays || FARM.days) },
     autoSend: autoSend !== false,
     keep: !!keep,
@@ -224,6 +236,7 @@ export function runLeg(input, heroes = null, tap = null) {
   const second = input.castle >= 0 && input.castle2 >= 0 ? CASTLES[input.castle2] : null;
   const castle = input.castle >= 0 ? castlesAsOne(CASTLES[input.castle], second) : null;
   const castlePay = castleFarmMult(castle && { bonus: Math.max(castleBonusOf(input), second ? input.castle2Bonus : 0) });
+  const lifeMult = castleLifeMult(input.castle, second ? input.castle2 : -1, input.from);
   const heroMult = farmMultsOf(input);
   const live = !!input.live;
   const q = {};
@@ -281,7 +294,7 @@ export function runLeg(input, heroes = null, tap = null) {
         } : null,
         broken: brokenOf, hit: hitShieldOf, onPay,
         ...(input.to > DEATH_FROM || rented ? { dead: (h) => (input.to > DEATH_FROM && deathOf(h, at) !== null) || schoolOver(h, at) } : {}),
-        ...(input.to > DEATH_FROM ? { book: (h, x) => bookFarm(h, x, at) } : {}),
+        ...(input.to > DEATH_FROM ? { book: (h, x) => bookFarm(h, x, at, lifeMult) } : {}),
       };
     });
     const out = live ? { ...run, q } : run;
@@ -406,7 +419,7 @@ export function legEnergyAfter(leg, left, eps = 0) {
   for (const h of list) left.set(h.id, { energy: h.energy, at: leg.to, eps });
 }
 
-function legsWhy(refs) {
+function legsWhy(refs, dated) {
   const legs = refs.engine?.legs;
   if (!Array.isArray(legs)) return null;
   const t = (v) => Number.isFinite(v);
@@ -415,11 +428,15 @@ function legsWhy(refs) {
   for (const leg of legs) {
     if (!leg || !t(leg.from) || !t(leg.to) || leg.from < at || leg.to < leg.from || leg.to > refs.to) return 'legs';
     at = leg.to;
+    if (typesDue(dated)) {
+      if (leg.castle !== -1 && !(Number.isSafeInteger(leg.castle) && CASTLES[leg.castle])) return 'castle';
+      if (LEG_FLAGS.some((k) => leg[k] !== undefined && typeof leg[k] !== 'boolean')) return 'flags';
+    }
     const f = (v) => v === undefined || (t(v) && v > 0 && v <= 1);
     if (leg.realm !== undefined && (!leg.realm || !f(leg.realm.emission) || !f(leg.realm.index))) return 'realm';
-    if (leg.castle >= 0 && leg.castleBonus !== undefined && leg.castleBonus !== CASTLES[leg.castle]?.bonus && leg.castleBonus !== RECORDED_CASTLE_BONUS[leg.castle]) return 'castle';
+    if (leg.castle >= 0 && (leg.castleBonus !== undefined || leg.from >= CASTLE_PACE_END) && !castleKnown(leg.castle, leg.castleBonus, leg.from)) return 'castle';
     if ((leg.castle2 !== undefined || leg.castle2Bonus !== undefined) && (!Number.isInteger(leg.castle2) || !CASTLES[leg.castle2] || !(leg.castle >= 0) || leg.castleBonus === undefined
-      || !(leg.from >= CASTLE2_FROM) || (leg.castle2Bonus !== CASTLES[leg.castle2].bonus && leg.castle2Bonus !== RECORDED_CASTLE_BONUS[leg.castle2]))) return 'castle2';
+      || !(leg.from >= CASTLE2_FROM) || !castleKnown(leg.castle2, leg.castle2Bonus, leg.from))) return 'castle2';
     if (leg.farmDays !== undefined && !farmDaysKnown(leg.farmDays)) return 'farmDays';
     if (leg.farmDays !== undefined && isFarmDaysTable0(leg.farmDays) && !(leg.from < FARM_TABLE0_UNTIL)) return 'farmDays';
     if (Object.keys(FARM_DAYS_NEXT).every((r) => leg.farmDays?.[r] === FARM_DAYS_NEXT[r]) !== (leg.from >= FARM_DAYS_FROM)) return 'farmDays';
@@ -452,7 +469,7 @@ export function legHeroesBad(heroes, from) {
     if (isMint200(h) && (h.trial || !(from >= MINT200.from))) return true;
     if (from >= MINT_TIER.convertAt && !h.trial && h.mint !== MINT_TIER.id && !isMint200(h)) return true;
     if (h.born !== undefined && !(Number.isFinite(h.born) && h.since >= h.born)) return true;
-    if (h.paused !== undefined && !(Number.isFinite(h.paused) && h.paused > 0 && Number.isFinite(from) && h.paused <= Math.max(0, from - DEATH_FROM))) return true;
+    if (h.paused !== undefined && !(Number.isFinite(h.paused) && h.paused > 0 && Number.isFinite(from) && h.paused <= Math.max(0, from - DEATH_FROM + 1000))) return true;
     if (h.off !== undefined) return true;
     if (h.school !== undefined && !(h.school && Number.isSafeInteger(h.school.pct) && h.school.pct >= SCHOOL_PCT.min && h.school.pct <= SCHOOL_PCT.max
       && Number.isFinite(h.school.until) && typeof h.school.lid === 'string' && h.school.lid && !h.trial)) return true;
@@ -468,6 +485,8 @@ export const FARM_TABLE0_UNTIL = Date.UTC(2026, 10, 20, 16);
 export const isFarmDaysTable0 = (days) => !!days && typeof days === 'object' && Object.keys(RECORDED_FARM_DAYS[0]).every((k) => days[k] === RECORDED_FARM_DAYS[0][k]);
 
 export const RECORDED_CASTLE_BONUS = Object.freeze([0, 25, 50, 80, 115, 150]);
+
+const castleKnown = (i, bonus, from) => !!CASTLES[i] && bonus === (from < CASTLE_PACE_END ? RECORDED_CASTLE_BONUS[i] : 0);
 
 export const RECORDED_FARM_DAYS = Object.freeze([
   Object.freeze({ common: 65.60000000000001, uncommon: 22.496000000000002, rare: 13.52, epic: 6.720000000000001, legendary: 2.6528, mythic: 1.4072 }),
@@ -485,9 +504,9 @@ export function fightRepeated(fight) {
   return new Set(days).size !== days.length;
 }
 
-export function checkHour(refs, warShare, actionId = null) {
+export function checkHour(refs, warShare, actionId = null, dated = refs?.to) {
   if (!refs?.engine) return { ok: false, why: 'no engine input' };
-  const inputWhy = fightRepeated(refs.fight) ? 'fight' : legsWhy(refs);
+  const inputWhy = fightRepeated(refs.fight) ? 'fight' : legsWhy(refs, dated);
   if (inputWhy) return { ok: false, why: inputWhy };
   let replay;
   try {
@@ -500,7 +519,7 @@ export function checkHour(refs, warShare, actionId = null) {
     : Math.round(replay.kills) !== refs.kills ? 'kills'
       : Math.round(replay.fieldSec) !== refs.fieldSec ? 'fieldSec'
         : refs.earned !== Math.max(0, Math.floor(refs.gross * refs.mult * 1000)) ? 'earned'
-          : schoolWhy(refs, replay, warShare) || splitWhy(refs, warShare, actionId);
+          : schoolWhy(refs, replay, warShare) || splitWhy(refs, warShare, actionId, dated);
   return why ? { ok: false, why, replay } : { ok: true, replay };
 }
 
@@ -527,9 +546,10 @@ export function roiCutOk(refs) {
   return roiCut > 0 && roiCut === huntCutOf(rest, roiPct) && (roiVault ?? 0) === huntCutOf(roiCut, FARM_ROI.vaultPct);
 }
 
-export function splitWhy(refs, warShare, actionId = null) {
+export function splitWhy(refs, warShare, actionId = null, dated = refs?.to) {
   if (!roiBoundsOk(refs) || !roiCutOk(refs)) return 'roi';
   if (!(refs.chest >= 0 && refs.war >= 0)) return 'split';
+  if (typesDue(dated) && !creditsWhole(refs, HUNT_CREDITS)) return 'split';
   const live = refs.live || null;
   const f = refs.forgiven;
   if (f !== undefined) {

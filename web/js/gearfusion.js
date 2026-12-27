@@ -6,7 +6,7 @@ export { GEAR_UPGRADE, upgradeLevelOf, normalizeUpgrades };
 
 export const GEAR_FUSION = {
   size: 4,
-  cost: { common: 50, uncommon: 75, rare: 100, epic: 150 },
+  cost: { common: 5, uncommon: 7.5, rare: 10, epic: 15 },
   maxPick: 48,
 };
 

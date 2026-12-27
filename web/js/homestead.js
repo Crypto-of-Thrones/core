@@ -1,6 +1,6 @@
 import { HOMESTEAD, HEROES, isMint200 } from './data.js';
 import { rollRarity } from './summon.js';
-import { deathOf } from './mercdeath.js';
+import { deathOf, isOff, setPower } from './mercdeath.js';
 import { workerDies } from './workyard.js';
 
 export const CROPS = Object.keys(HOMESTEAD.crops);
@@ -161,9 +161,36 @@ export function dropDeadStaff(r, now) {
 
 export const worksAt = (id, at, r = null) => (isStaffId(id) ? staffLives(r, id, at) : at < HOMESTEAD.staff.from || at < mercGraceUntil(r));
 
-export function mercGraceUntil(r) {
+export const mercGraceUntil = (r) => Math.min(paidGraceUntil(r), HOMESTEAD.staff.mercsOut);
+
+export function paidGraceUntil(r) {
   if (r?.auto?.owned !== true || !(r.auto.at < HOMESTEAD.staff.from)) return 0;
   return Number.isFinite(r.auto.mercUntil) ? r.auto.mercUntil : autoUntil(r);
+}
+
+export function mercsLeave(st, at) {
+  const r = st?.homestead;
+  if (!Array.isArray(r?.workers) || worksAt('', at, r) || r.workers.every((w) => isStaffId(w?.id))) return null;
+  const end = Math.max(HOMESTEAD.staff.from, mercGraceUntil(r));
+  const owed = Math.min(end, autoUntil(r));
+  let any = false;
+  const left = [];
+  const workers = r.workers.filter((w) => {
+    if (isStaffId(w?.id)) return true;
+    const h = (st.heroes || []).find((x) => x?.id === w?.id);
+    if (!h) return false;
+    if (setPower(h, false, h.paused > 0 ? Math.max(end, Math.min(at, HOMESTEAD.staff.mercsOut)) : end)) {
+      Object.assign(h, { status: 'idle', castle: false, hold: false });
+      delete h.pin;
+      any = true;
+    }
+    if ((r.tasks || []).some((x) => x.worker === h.id && x.end < owed && !!autoItem(r, x.site, x.slot))) return true;
+    left.push([h.id, h.key, w.rarity, h.off]);
+    return false;
+  });
+  if (workers.length === r.workers.length) return any ? left : null;
+  st.homestead = { ...r, workers };
+  return left;
 }
 
 export const staffOpen = (now, dev = false) => dev || now >= HOMESTEAD.staff.from;
@@ -190,7 +217,7 @@ export function tradeHeroBlock(st, h, now) {
   if (h.trial) return 'trial';
   if (h.free === true) return 'free';
   if (isMint200(h)) return 'mint200';
-  if (h.school) return 'school';
+  if (h.school || st?.school?.rented?.some((x) => x.heroId === h.id)) return 'school';
   if (Number.isFinite(h.off)) return 'off';
   if (deathOf(h, now)) return 'dead';
   if (h.joust) return 'joust';
@@ -206,10 +233,19 @@ export function tradeBlock(r, n, now, dev = false) {
   return r.staff.length + n * HOMESTEAD.trade.per > HOMESTEAD.staff.cap ? 'cap' : '';
 }
 
+const lockEnd = (st, h) => st?.ark?.locks?.hero?.[h.id] || 0;
+const LOCK_FOREVER = Date.UTC(9999, 11, 31);
+
 export function tradeableHeroes(st, heroes, now) {
   const farmed = (h) => (Number.isFinite(h.farmed) ? h.farmed : 0);
-  return (Array.isArray(heroes) ? heroes : []).filter((h) => !tradeHeroBlock(st, h, now))
+  return (Array.isArray(heroes) ? heroes : []).filter((h) => !tradeHeroBlock(st, h, now) && lockEnd(st, h) <= now)
     .sort((a, b) => ((a.level || 1) - (b.level || 1)) || (farmed(b) - farmed(a)));
+}
+
+export function tradeWhy(st, h, now) {
+  const why = tradeHeroBlock(st, h, now), until = lockEnd(st, h);
+  if (until <= now || !['', 'off', 'joust', 'work', 'castle', 'farm'].includes(why)) return { why };
+  return until < LOCK_FOREVER ? { why: 'locked', until } : { why: 'never' };
 }
 
 export function staffFarmBlock(r, id) {

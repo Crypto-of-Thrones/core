@@ -1,5 +1,5 @@
 import { BALANCE } from './balance.js';
-import { HEROES, isMint200 } from './data.js';
+import { CASTLE_PACE_END, HEROES, isMint200 } from './data.js';
 
 export const DEATH_FROM = Date.UTC(2026, 11, 26, 3);
 
@@ -12,6 +12,22 @@ export const DEATH_FARM = 2083;
 export const DEATH_FARM_200 = 417;
 
 export const deathFarmOf = (h) => (isMint200(h) ? DEATH_FARM_200 : DEATH_FARM);
+
+export const CASTLE_LIFE_FROM = CASTLE_PACE_END;
+
+export const CASTLE_LIFE = Object.freeze([0, 2.5, 5, 8, 11.5, 15]);
+
+export const castleLifeOf = (c) => Math.max(...(c?.parts || [c]).map((p) => CASTLE_LIFE[p?.tier - 1] ?? 0));
+
+export const castleLifeMult = (castle, castle2, at) => (at >= CASTLE_LIFE_FROM ? 1 + Math.max(CASTLE_LIFE[castle] ?? 0, CASTLE_LIFE[castle2] ?? 0) / 100 : 1);
+
+export const lifeBackOf = (leg, counted) => (leg.from < CASTLE_LIFE_FROM ? counted * (1 - 1 / castleLifeMult(leg.castle, leg.castle2, CASTLE_LIFE_FROM)) : 0);
+
+export const lifeBackMilli = (x) => Math.floor(x * 1000 + 1e-6);
+
+export function bookLifeBack(h, milli) {
+  h.farmed = Math.max(0, farmedOf(h) - milli / 1000);
+}
 
 export const roiDaysOf = (rarity) => BALANCE.farm.paybackDays[rarity] * 0.8;
 
@@ -86,19 +102,30 @@ export function inheritLife(lives, limit = DEATH_FARM) {
   return { born: Number.isFinite(born) ? born : null, farmed: Math.min(farmed, limit), ...(paused > 0 ? { paused } : {}) };
 }
 
+export function lifeLeftOf(h, now) {
+  if (!h || h.trial || !HEROES[h.key] || !deathOn(now)) return null;
+  const days = (diesAt(h, now) - now) / (lifeDaysOf(HEROES[h.key].rarity) * 86400e3);
+  return Math.max(0, Math.min(1, days, 1 - farmedOf(h) / deathFarmOf(h)));
+}
+
+export function lifeLowOf(h, now) {
+  if (isOff(h) || lifeLeftOf(h, now) === null) return { days: false, farm: false };
+  return { days: Math.ceil(lifeLeftOf({ ...h, farmed: 0 }, now) * 100) < 25, farm: Math.ceil((1 - farmedOf(h) / deathFarmOf(h)) * 100) < 25 };
+}
+
 export function deathOf(h, at) {
   if (!h || h.trial || !HEROES[h.key] || !deathOn(at)) return null;
   return farmedOf(h) >= deathFarmOf(h) ? 'farm' : at >= diesAt(h, at) ? 'days' : null;
 }
 
-export function bookFarm(h, x, at) {
+export function bookFarm(h, x, at, mult = 1) {
   if (h.trial || !deathOn(at)) return x;
   const had = farmedOf(h);
   const max = deathFarmOf(h);
   const left = max - had;
-  if (x < left) { h.farmed = had + x; return x; }
+  if (x < left * mult) { h.farmed = Math.min(max, had + x / mult); return x; }
   h.farmed = max;
-  return left;
+  return left * mult;
 }
 
 export function bookRepair(h, at) {

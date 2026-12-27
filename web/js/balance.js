@@ -43,7 +43,7 @@ export const BALANCE = freeze({
     "toRaider": 0.5
   },
   "heroBox": {
-    "price": 25000
+    "price": 2500
   },
   "priceIndex": {
     "capUsd": 4,
@@ -71,4 +71,4 @@ export const BALANCE = freeze({
   }
 });
 
-export const BALANCE_HASH = '2d9f49d32c68d58c69f6bc83901471989f83c932932e7e02e06165440a68895a';
+export const BALANCE_HASH = 'b04e03e75f032b0f40034402a80ea82178c40877c68d60efc61f4a67ef7dbffb';
