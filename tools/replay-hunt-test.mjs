@@ -166,6 +166,8 @@ await test('CRY-912 item 7 holdFarm: 7 days without a withdrawal farms 10% more,
   assert.equal(rec.holdFarm, 10, 'recorded at exactly 7 days');
   assert.equal(legInput(roster(), T1, T1 + HOUR, opts(T1 - D + 1)).holdFarm, undefined, 'not 1 ms short of 7 days');
   assert.equal(legInput(roster(), HOLD_FARM.from - HOUR, HOLD_FARM.from, opts(0)).holdFarm, undefined, 'never before HOLD_FARM.from');
+  assert.equal('holdFarm' in legInput([], T1, T1 + HOUR, opts(T1 - D)), false, 'never on a leg with no mercenary');
+  assert.equal(legInput(roster().slice(0, 1), T1, T1 + HOUR, opts(T1 - D)).holdFarm, 10);
   const old = (r) => { const x = { ...r }; delete x.holdFarm; return x; };
   const gross = (r) => replayHour({ v: ENGINE_V, legs: [r] }).gross;
   const ratio = gross(rec) / gross(old(rec));

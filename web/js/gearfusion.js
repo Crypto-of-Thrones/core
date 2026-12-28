@@ -119,6 +119,7 @@ export function pieceSlots(rows, ids, { minted = false } = {}) {
       for (const k of ['id', 'piece', 'pieceOut', 'job']) if (typeof v[k] === 'string') put(v[k], v.slot);
       Object.values(v).forEach(walk);
     };
+    if ((r.kind ?? d.kind) === 'marketBuy') { put(refs.got, refs.goods?.item?.slot); continue; }
     walk(refs);
     const gear = refs.granted?.gear;
     if (Array.isArray(gear)) {

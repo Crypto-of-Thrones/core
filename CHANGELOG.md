@@ -6,6 +6,52 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.22.4] - 2026-12-28
+
+### What is new
+
+- **Trade port, equipment order**: the ship of 2026-12-29 00:00 UTC also brings an order for equipment
+  that pays 150 COT: 10 Rare pieces (`PORT` in `web/js/data.js`). The other two orders and their pay do
+  not change. The orders of the ships from 2026-12-30 00:00 UTC on come with a later release: do not
+  use this one to check a sale to them.
+- **What the verifier checks in such a sale**: the entry names each piece (`piecesIn`) and its type
+  (`slotsIn`). The number of pieces must be the one the ship asked for, with no piece twice, and each
+  must be a weapon, helm, armour or boots. A sale fails when the record shows that a piece had already
+  left the account, or that it had another type, another rarity or an Upgrade.
+- **What it does not prove**: a piece that no entry of the record names is not proven and not refused.
+  A correct sale therefore reads as signature only, like the other sales to the port.
+- **Limit of a ship**: from the ship of 2026-12-29 on, one ship pays at most 25,000 COT to all accounts
+  together (`dayMax` in `PORT`). The record of one account can not show that total, so the verifier
+  does not judge a sale by it.
+- **Pieces sold to the port** count as gone from the account in the checks of equipment fusion, repair
+  and use that come after the sale.
+- **Pieces of the Season pass and of the Market**: a merge or a fusion with a piece the Season pass gave,
+  whose entry does not name it, is no longer refused for that piece. A piece bought on the Market is
+  followed by the id it has in the account that bought it.
+- **Equipment of a mercenary that leaves**: when a mercenary is listed on the Market, fused or offered
+  for rent, its equipment comes off at that moment. The verifier now stops counting the wear of those
+  pieces there, so a hunt after the mercenary comes back is no longer refused for it.
+- **Draws**: the entry that charges a draw may not hold the result of its drand round, which exists only
+  later. An entry that does is `bad (draw)`.
+- **Hunt**: a part of a hunt with no mercenary in it no longer carries the bonus for time without a
+  withdrawal. It paid nothing before and pays nothing now.
+- **Market**: mercenaries are no longer sold between players (`heroTrade` in `MARKET`, `web/js/data.js`).
+  Entries of earlier sales are read as before.
+- **Farm**: every dish takes 48 minutes to cook, so a batch takes 48 minutes times the dishes it makes,
+  and a Beer takes 24 minutes (`HOMESTEAD` in `web/js/data.js`). An order keeps the time it had when it
+  was placed. The verifier does not read cooking times, so no entry reads in another way.
+- **Program**: `programs/` does not change in this release.
+
+A draw or a purchase that the game recorded under another `rules` commit than the one in
+`core-manifest.json` reads as recorded under other rules. To replay it with this code, add
+`--rules-ref any`.
+
+### Changed
+
+- **Verifier**: changed `web/js/ledgerverify.js`.
+- **CLI**: changed `tools/replay-hunt-test.mjs`.
+- **Rules**: changed `web/js/data.js`, `web/js/gearfusion.js`, `web/js/huntengine.js`.
+
 ## [0.1.22.3] - 2026-12-27
 
 ### What is new

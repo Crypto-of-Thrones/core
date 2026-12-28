@@ -1,5 +1,5 @@
 {
-  "rules": "1a0b8439be770207e1210df4bae69d01277c97be",
+  "rules": "ebfa0f5f6775de5645499694ebaacdcadca186f5",
   "files": {
     ".editorconfig": "fa675782af8ac00e6c46686ade80171d88200f686d13b6743111d810bac99256",
     ".gitattributes": "c9e76637aec9b8d72ca4050d231b95b660247077c48cd1bb98cff60146f9f63f",
@@ -13,7 +13,7 @@
     ".github/dependabot.yml": "3d3449dc778d4ea86639cd33de6c355adaea49ce29a70fa6fea42df9520015c2",
     ".github/workflows/guard.yml": "fe2d05402720f8c4a808cdf879466eed80441dd735119d983666874082ed954a",
     ".gitignore": "39fa5f30dd673e39ad65a98d392c853312ae3d478f54440c8f9a0ef5b5458005",
-    "CHANGELOG.md": "062cfb085d9db6524d86ee5199fa808aa8cdeab91bf820e95bc14ac34eb3bb24",
+    "CHANGELOG.md": "c2ab677ff6dc74f06fda6d27542c5153a3b9e315aceb68652ad01aadb642c21c",
     "CODE_OF_CONDUCT.md": "e4359925c05916ece36dfa00c20eb32d47f5d3feca39745d10de9565d6ebdfc4",
     "CONTRIBUTING.md": "8b2f2cc670d9e8be00a72179d7a1d7016375720b731ad6acbad11970edf9f0f0",
     "LICENSE": "1db947e7c7690e9035ba5b4ed122d89565e9a3791e6e01906910a90d04a64a5b",
@@ -37,6 +37,7 @@
     "docs/releases/v0.1.22.1.md": "d92180f0cbe1c632745e163af43d929e8b01c0f6544d33eb94d49db7e1a13270",
     "docs/releases/v0.1.22.2.md": "39e7c82cd456f3df98b650ebb92a01a2bad202ff69ec09dedc1cb9f1cfb3103c",
     "docs/releases/v0.1.22.3.md": "fdbcc57b482646dea13061ca3610f8b301690d4703f4e9829f09e73a3e4ece6b",
+    "docs/releases/v0.1.22.4.md": "f3d40c2da616665ddba81fe6dd585eb68f72bac94cfade7be0bbd7627998033a",
     "docs/releases/v0.1.22.md": "cf1f653b713f525d55aa94a4a8e66588502cf937084e8a8418df10ad67199853",
     "docs/releases/v0.1.3.md": "db33469a2af1e23bf253ed18043f540cacb8a9b888bc00ed51682cfb7d51e5e2",
     "docs/releases/v0.1.4.md": "54f85748d04027d5154fef6a5ea5283dab427d6a54d7ee3f97bc9ce0b30c7863",
@@ -85,7 +86,7 @@
     "tools/guard/hooks/pre-commit": "8a364bfae681bfb01ceff4f16b4607aef66fc4139702abb5697e725bdfde7922",
     "tools/guard/hooks/pre-push": "83d7de32bb86b9228d9631e6e468396cf44143575b3c6208caa9b6130162ea7e",
     "tools/guard/lib.mjs": "904528935aded1f67831719d843dff89f6f02cdedefb579848fccf9d1a4277d4",
-    "tools/replay-hunt-test.mjs": "905ce463d64d5a13fd671678533ae018960f7a32f3000d7c1a76619765c681c7",
+    "tools/replay-hunt-test.mjs": "f122e5da04a9a41cfa0858e6443f0b0fa326ede4803efb9166ab70369299fb9e",
     "tools/replay-hunt.mjs": "43498aaf3ab0a51c09f6cc763560116652236b43f8217d2048c9baf2b47f9e5d",
     "tools/verify/verify.mjs": "4c035884803802392ef9c6849099b81b2f038ca5e4c2a5d21800905b2e85d8dc",
     "web/js/arenamask.js": "2fc014d966b2f597fd27fcc779129dc91719781a5eb1d405ce1eeb4419627e83",
@@ -96,7 +97,7 @@
     "web/js/claimref.js": "8f9f40e3fdd271dce080526d0eb809bcbc354e408679c2f8af4b6cbd0c04a131",
     "web/js/claims.js": "d2e59995070b417d6cf81d972e27fb672beb5045851e9307ab41d66f7d90d3a5",
     "web/js/cup.js": "0f795516c4d1330045624f4e09760c69b2773b000bb58018fce73539b2f971a6",
-    "web/js/data.js": "6d91200aaba6d09df522dfdfb339d8f3fa8a498d39ef1e895a38192996876658",
+    "web/js/data.js": "73d3ce8b4e0cb765d4725974e8ef002710af9de407a34e91600440e1d7b681ee",
     "web/js/descentrank.js": "1708f479cc17e1019d6188eb1be021e5e8c4a4daee89417a442a2113c7d04333",
     "web/js/descentsim.js": "1783cc068e29e5acdea9cebab310884211098e30d999e69cf5ffdb41151f43df",
     "web/js/drand.js": "22521e2cecdb7bd020d60d5baa3ca02eed5030f4befdd633d31747ef5cb8abc7",
@@ -107,7 +108,7 @@
     "web/js/freehero.js": "af9b28cb24168d220e4074f05c890f9f5dbb32fd0ae8266a7bba977c2d294a0c",
     "web/js/fusion.js": "82f190f2d45ed60560199859b17e17715e1983e343ea735d69606a62a7599de8",
     "web/js/gear.js": "301a6c0bb3988daf6146fb3152330610ac8cdee9083ad9ac1974f7e950939726",
-    "web/js/gearfusion.js": "8816cd123b3d59a7fd5b0daa3ad2406635d71ce1831d9d7dbe622884868b1953",
+    "web/js/gearfusion.js": "6892e10c1f4c74524c283cef45b61eb700f29fea5d0af78fc981a0c4811d06a8",
     "web/js/gearset.js": "3a34706a041a4fa5f4e4041cb56c571c5cb077ad54b26727344a97010c3256e9",
     "web/js/grant.js": "2448b1bac4113aa2ff8487efa3687cf3f8633d109d4ca86e295aa724ae6aa2f6",
     "web/js/hero.js": "271dea597f746c98a0a4ff4a0b69dfb5376b4a39736ce526f53c7249e6a32ba7",
@@ -120,7 +121,7 @@
     "web/js/horses.js": "6036594267becf05df848a6d37cd272f3cd7665ea02982ad929bc3377cabf1e6",
     "web/js/hostbase.js": "cb26d63a03322d5326194693ff9406bb2dcb0b38fc10a19eec1ed9f8e2c7de5e",
     "web/js/hunt.js": "ce9c7487b6071ed4b1890901c4af61046c74ee3df508cfe9b70e98d9063c1782",
-    "web/js/huntengine.js": "5152673e977ca1168ae11dd9a08b7d622faae4bc116ba6e6648b232e88184bf5",
+    "web/js/huntengine.js": "b7a76dfd189080b9cc4a26dcf76b34d92835584de5319a3cce43f11c28066233",
     "web/js/huntsim.js": "6fb096bd4f37f8f8e9e367fed602648523c47b5938935aadad2133c91522a2e1",
     "web/js/i18nsafe.js": "ac12b47971c395336880871110ab64f26209d45a7f2221c151e38327a211c60b",
     "web/js/invite.js": "04218dd6d8a1e418922303317036f6771154b44f824c55ec9688db9810235ab0",
@@ -128,7 +129,7 @@
     "web/js/kitcatalog.js": "097720c0cbb0d7ba4a5ea8f39ece69dfd033bff735e855c74a65ffd7bac6cf4f",
     "web/js/ladderrules.js": "bcf20281cd22b47d1550401494132c5c86094855096f13543e2513631d9c6bb8",
     "web/js/launchplan.js": "b0f9816c7aaf2d22ff446c599e6ed482a5d0b9df01afe1b0fe6e6ea2e2a15ddf",
-    "web/js/ledgerverify.js": "7a46eac808e4f56458f73dbdf4fc862a94f21c3a020ea9fddf990ece5706f1b3",
+    "web/js/ledgerverify.js": "7a89e4613fcdec1ec53e68a83f2e0ab6f0e10b182224b949df9320a342e62c60",
     "web/js/lottery.js": "7d66578e56954378b772fe948cfb74adf40531a8283c8a7fc2c1c3cf81ba8b5e",
     "web/js/marketrules.js": "b535c3af6953c3a1acbfe510cb6b360243de848377c76140b4fccbb7d77dfd0f",
     "web/js/mercdeath.js": "64ab77d016764aa15359dd6e0ee7db990619faca6eb542a0977de4d194afc923",
@@ -156,5 +157,5 @@
     "web/vendor/noble-bls/VENDORED.md": "0cf70600d9e30bf0ef372a4df0f99a4d5365df904efe097ddcab1cab9f8eb3f2",
     "web/vendor/noble-bls/bls12-381.js": "d02a3b49a04897371ca45a931dcaa2b1163ac0c7246e1b1caf8ec926de778f92"
   },
-  "tree": "e388ead320303e4a5fcd4d419bfc1a7ef184a899d192535baff4f3a8e782d38b"
+  "tree": "e5ee51791a0201792fe6248979a5e6adcd2364227a34003de14c0880d2966ffe"
 }

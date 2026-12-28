@@ -120,7 +120,7 @@ export function legInput(heroes, from, to, { live = false, paid, castle = -1, ca
     ...(hunger && hungerSlowAt(from) ? { hungerSlow: true } : {}),
     ...(!live && squire && hunger && hungerSlowAt(from) && squireFeedAt(from) && Number.isSafeInteger(pantry) && pantry > 0 ? { squireFeed: pantry } : {}),
     ...(mintNoEAt(from) ? { mintNoE: true } : {}),
-    ...(holdFarmAt(from, holdFrom) ? { holdFarm: HOLD_FARM.pct } : {}),
+    ...(heroes.length && holdFarmAt(from, holdFrom) ? { holdFarm: HOLD_FARM.pct } : {}),
     oilUntil: live && Number.isFinite(oilUntil) ? oilUntil : 0,
     lots: (lots || []).filter((l) => l && l.pool === 'farm').map((l) => ({ pool: 'farm', amount: l.amount, at: l.at })),
     heroes: heroes.map((h) => {

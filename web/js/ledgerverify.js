@@ -1564,6 +1564,7 @@ function heroWalk(entries, seq) {
 const WIPE_KINDS = new Set(['account_reset', 'accountMoveIn', 'accountMoveOut']);
 const hiddenRow = (x) => x.redacted === true && (x.data == null || x.data === 'null');
 const maskedRow = (x) => !!x && x.redacted === true && x.data != null && x.data !== 'null';
+const actNamesProof = (d) => d.stage === 'act' && (d.draw?.randomness !== undefined || d.draw?.signature !== undefined);
 const RESET_KINDS = new Set(['account_reset']);
 const DEBIT_ONLY_MASKED = new Set(['withdraw', 'withdrawEarly']);
 const overdraftSets = new WeakMap();
@@ -2427,7 +2428,7 @@ export const fusePiecesOk = (r) => !!r && Array.isArray(r.piecesIn) && Number.is
   && r.piecesIn.length === r.fusions * GEAR_FUSION.size && r.piecesIn.length <= GEAR_FUSION.maxPick
   && r.piecesIn.every((p) => typeof p === 'string' && p !== '') && new Set(r.piecesIn).size === r.piecesIn.length;
 
-const PIECE_CONSUMING_KINDS = new Set(['gearFusion', 'gearUpgrade']);
+const PIECE_CONSUMING_KINDS = new Set(['gearFusion', 'gearUpgrade', 'port']);
 
 function gearUpRevertedIds(rows) {
   const out = new Set();
@@ -2539,7 +2540,7 @@ function pieceFacts(rows, id, actSeq) {
   return again ? undefined : told;
 }
 
-function gearPiecesGivenOk(act, entries, slotOf, want, ids = dataOf(act).refs?.piecesIn) {
+function gearPiecesGivenOk(act, entries, slotOf, want, ids = dataOf(act).refs?.piecesIn, bareOk = false) {
   if (!Array.isArray(ids) || !ids.every(isId)) return null;
   const { rows, told } = spanTold(entries, act.seq);
   const movedIn = sinceWipe(entries, act.seq).wipe?.kind === 'accountMoveIn';
@@ -2548,6 +2549,7 @@ function gearPiecesGivenOk(act, entries, slotOf, want, ids = dataOf(act).refs?.p
   const bySeq = new Map(readable.map((x) => [x.seq, x]));
   let unsure = !told;
   let broken = false;
+  let byPass;
   for (const [i, id] of ids.entries()) {
     const w = typeof want === 'function' ? want(i) : want;
     const at = slotMentionBefore(found, id, act.seq);
@@ -2559,7 +2561,8 @@ function gearPiecesGivenOk(act, entries, slotOf, want, ids = dataOf(act).refs?.p
       else if (f.rarity !== w.rarity || (w.tier !== undefined && f.tier !== w.tier)) broken = true;
       continue;
     }
-    if (at || movedIn || readable.some((x) => { try { return JSON.stringify(dataOf(x).refs ?? null).includes(JSON.stringify(id)); } catch { return true; } })) unsure = true;
+    if (at || movedIn || bareOk || readable.some((x) => { try { return JSON.stringify(dataOf(x).refs ?? null).includes(JSON.stringify(id)); } catch { return true; } })) unsure = true;
+    else if (!w.tier && (byPass ??= gearWithoutOrigin([...rows, act]).byPass).has(id)) unsure = true;
     else broken = true;
   }
   return broken && told ? false : unsure ? null : true;
@@ -3163,6 +3166,20 @@ const ACT_CREDIT_KINDS = new Set(['mail', 'passLevel', 'castleBuyback', 'vigilEn
 
 export const PORT_FROM = PORT.from;
 
+export const PORT_GEAR_FROM = PORT.eras[1].from;
+
+function portPiecesWhy(x, r, good, entries) {
+  const ids = r.piecesIn, slots = r.slotsIn;
+  if (!Array.isArray(ids) || ids.length !== good.n || !ids.every(isId) || new Set(ids).size !== ids.length) return 'rule';
+  if (!Array.isArray(slots) || slots.length !== ids.length || !slots.every((s) => SET_SLOTS.includes(s))) return 'rule';
+  const span = gearSpan(entries || [], x.seq);
+  if (span && !span.all.some((y) => y.seq < x.seq && hiddenRow(y))) {
+    const { exits } = span.held ??= gearWithoutOrigin(span.all);
+    if (ids.some((id) => (exits.get(id) || []).some((y) => y.proven && y.out < x.seq && y.back > x.seq))) return 'duplicate';
+  }
+  return gearPiecesGivenOk(x, entries, (i) => slots[i], { rarity: good.rarity, tier: 0 }, ids, true) === false ? 'rule' : null;
+}
+
 function portWhy(x, d, entries) {
   const r = d.refs;
   if (d.stage !== 'act' || !plainObj(r) || !Number.isFinite(x.ts) || x.ts < PORT_FROM) return 'rule';
@@ -3172,7 +3189,9 @@ function portWhy(x, d, entries) {
   if (!plainObj(r.good) || Object.keys(r.good).length !== Object.keys(good).length || Object.keys(good).some((k) => r.good[k] !== good[k])) return 'rule';
   if (d.from !== undefined || d.draw || d.chain || !movesExactly(d, { chest: milli(portPay(x.ts)[r.order]) })) return 'amount';
   const { span } = sinceWipe(entries || [], x.seq, RESET_KINDS);
-  return span.some((y) => y.kind === 'port' && y.redacted !== true && dataOf(y).refs?.ship === r.ship) ? 'duplicate' : null;
+  if (span.some((y) => y.kind === 'port' && y.redacted !== true && dataOf(y).refs?.ship === r.ship)) return 'duplicate';
+  if (good.kind === 'gear') return portPiecesWhy(x, r, good, entries);
+  return r.piecesIn === undefined && r.slotsIn === undefined ? null : 'rule';
 }
 const PORT_WHY = 'goods sold not provable';
 
@@ -3193,6 +3212,7 @@ export const FARM_AUTO_SOL = 0.4;
 export const FARM_AUTO_FROM = Date.UTC(2026, 11, 7, 16, 0);
 export const FARM_AUTO_DAYS_FROM = Date.UTC(2026, 11, 8, 9, 0);
 export const FARM_COOK_HALF_FROM = Date.UTC(2026, 11, 9, 15, 0);
+export const FARM_COOK_48_FROM = Date.UTC(2026, 11, 28, 15, 0);
 
 const movesNothing = (d) => !Object.values(plainObj(d.delta) ? d.delta : {}).some((v) => v);
 
@@ -4737,7 +4757,7 @@ export function withdrawIdReused(e, entries) {
 }
 
 export function legsHoldOk(rev, r, entries) {
-  const legs = (r?.engine?.legs || []).filter((l) => l?.holdFarm !== undefined && Number.isFinite(l.from));
+  const legs = (r?.engine?.legs || []).filter((l) => l?.holdFarm !== undefined && Number.isFinite(l.from) && !(Array.isArray(l.heroes) && !l.heroes.length));
   if (!legs.length) return true;
   const { span, wipe, whole } = sinceWipe(entries || [], rev.seq, RESET_KINDS);
   if (!whole || span.some(hiddenRow)) return true;
@@ -4850,16 +4870,28 @@ function equipRarityForged(span) {
 function gearTaken(x, d, r) {
   if (x.kind === 'marketList' && d.stage === 'act' && r.item === 'gear' && r.goods?.item?.id != null) return [[r.goods.item.id, r.goods.item.slot, r.goods.item.rarity]];
   if ((x.kind === 'gearFusion' || x.kind === 'gearUpgrade') && d.stage === 'act' && Array.isArray(r.piecesIn)) return r.piecesIn.map((id, i) => [id, r.slotsIn?.[i] ?? r.slot, r.rarity]);
+  if (x.kind === 'port' && d.stage === 'act' && Array.isArray(r.piecesIn)) return r.piecesIn.map((id, i) => [id, r.slotsIn?.[i], r.good?.rarity]);
   if (x.kind === 'adminAdjust' && Array.isArray(r.gearOut)) return r.gearOut.map((id) => [id]);
   if (x.kind === 'gearUpgradeRevert' && Array.isArray(r.piecesOut)) return r.piecesOut.map((id) => [id]);
   return [];
 }
+
+function mercsStripped(x, d, r) {
+  if (d.stage !== 'act') return [];
+  if (x.kind === 'marketList' && r.item === 'hero' && r.goods?.hero?.id != null) return [r.goods.hero.id];
+  if (x.kind === 'fusion' && Array.isArray(r.heroesIn)) return r.heroesIn;
+  if (x.kind === 'school' && r.step === 'offer' && r.heroId != null) return [r.heroId];
+  return [];
+}
+
+const STRIP_SLACK_MS = 2000;
 
 const GEAR_BACK_KINDS = new Set(['marketCancel', 'gearUpgradeRevert', 'adminAdjust']);
 function gearWithoutOrigin(span) {
   const bare = new Set();
   const given = new Set();
   const gone = new Set();
+  const byPass = new Set();
   const passed = new Map();
   const listings = new Map();
   const exits = new Map();
@@ -4872,7 +4904,7 @@ function gearWithoutOrigin(span) {
     else if (open.size && d.stage !== 'act' && d.stage !== 'reveal') for (const [, id] of JSON.stringify(r).matchAll(/"([^"]*)"/g)) returned(id, x);
     for (const [id, slot, rarity] of gearTaken(x, d, r)) {
       const k = `${slot}:${rarity}`;
-      if (!given.delete(id) && !gone.has(id) && passed.get(k) > 0) passed.set(k, passed.get(k) - 1);
+      if (!given.delete(id) && !gone.has(id) && passed.get(k) > 0) { passed.set(k, passed.get(k) - 1); byPass.add(id); }
       gone.add(id);
       if (open.get(id)?.proven) continue;
       returned(id, x);
@@ -4892,6 +4924,12 @@ function gearWithoutOrigin(span) {
         const k = `${it?.slot}:${it?.rarity}`;
         if (it?.kind === 'gear') passed.set(k, (passed.get(k) || 0) + (Number.isSafeInteger(it.n) && it.n > 0 ? it.n : 1));
       }
+      for (const p of Array.isArray(r.pieces) ? r.pieces : []) {
+        const k = `${p?.slot}:${p?.rarity}`;
+        if (!isId(p?.id) || !(passed.get(k) > 0)) continue;
+        passed.set(k, passed.get(k) - 1);
+        given.add(p.id);
+      }
     } else if (x.kind === 'equip' && r.on !== undefined) {
       for (const p of Array.isArray(r.pieces) ? r.pieces : [r]) {
         const k = `${p?.slot}:${p?.rarity}`;
@@ -4902,7 +4940,7 @@ function gearWithoutOrigin(span) {
       }
     }
   }
-  return { bare, exits };
+  return { bare, exits, byPass };
 }
 
 const gearSpans = new WeakMap();
@@ -4917,7 +4955,10 @@ function gearSpan(entries, seq) {
     }
     for (const s of spans) {
       s.blind = s.all.find((x) => hiddenRow(x) || (maskedRow(x) && gear(x)));
-      s.rows = s.all.filter((x) => (gear(x) ? dataOf(x).stage === 'act' : gearTaken(x, dataOf(x), dataOf(x).refs || {}).length));
+      s.rows = s.all.filter((x) => {
+        const d = dataOf(x);
+        return gear(x) ? d.stage === 'act' : gearTaken(x, d, d.refs || {}).length || mercsStripped(x, d, d.refs || {}).length;
+      });
     }
     had = { n: entries.length, spans };
     gearSpans.set(entries, had);
@@ -4962,7 +5003,7 @@ function gearRepairHeldOk(act, entries) {
     const r = d.refs || {};
     for (const [id] of gearGiven(x, d, r, listings)) out.delete(id);
     if (x.kind === 'marketList' && d.stage === 'act' && r.item === 'gear' && r.goods?.item?.id != null) { out.set(r.goods.item.id, x.seq); continue; }
-    if (x.kind === 'gearFusion' && d.stage === 'act' && Array.isArray(r.piecesIn)) { for (const id of r.piecesIn) out.set(id, x.seq); continue; }
+    if ((x.kind === 'gearFusion' || x.kind === 'port') && d.stage === 'act' && Array.isArray(r.piecesIn)) { for (const id of r.piecesIn) out.set(id, x.seq); continue; }
     if (x.kind !== 'marketSale') for (const id of out.keys()) if (JSON.stringify(r).includes(JSON.stringify(id))) out.delete(id);
     if (d.stage !== 'act') continue;
     if (x.kind === 'gearRepair') {
@@ -5025,6 +5066,12 @@ export function legsGearOk(rev, r, entries, told = false) {
       }
       if (x.kind !== 'equip') {
         for (const [id] of told ? gearTaken(x, dataOf(x), refs) : []) for (const slots of worn.values()) for (const [s, w] of slots) if (w.piece === id) slots.delete(s);
+        if (!(told && maskedRow(x))) {
+          for (const m of mercsStripped(x, dataOf(x), refs)) {
+            for (const w of worn.get(m)?.values() || []) stopWear(w.piece, x.ts - STRIP_SLACK_MS);
+            worn.delete(m);
+          }
+        }
         return;
       }
       for (const p of Array.isArray(refs.pieces) ? refs.pieces : [refs]) {
@@ -6015,6 +6062,7 @@ export async function verifyEntry(e, entries, opts = {}) {
   }
   if (e.redacted === true && !masked) return hidden();
   if (e.private === true) return done({ status: 'hidden', steps, why: 'private' });
+  if (actNamesProof(d)) return bad('draw', d.draw.round);
   const eras = new Map();
   const era = (x) => {
     if (!eras.has(x)) eras.set(x, stampEra(x, entries, { info, mainnet: opts.mainnet === true }));
@@ -6229,6 +6277,7 @@ export async function verifyEntry(e, entries, opts = {}) {
     const acts = entries.filter((x) => dataOf(x).actionId === d.actionId && dataOf(x).stage === 'act');
     const act = acts.length === 1 && acts[0].seq < e.seq ? acts[0] : null;
     if (!act || entries.some((x) => dataOf(x).actionId === d.actionId && dataOf(x).stage === 'cancel')) return bad('bound');
+    if (actNamesProof(dataOf(act))) return bad('draw');
     if (act.kind !== 'duel' || entries.filter((x) => dataOf(x).actionId === d.actionId && dataOf(x).stage === 'reveal').length > 1) return bad('bound');
     const g = versionGate(act) || versionGate(joustCharge(act, entries)) || stampGate([act, joustCharge(act, entries)]);
     if (g) return g;
@@ -6352,6 +6401,7 @@ export async function verifyEntry(e, entries, opts = {}) {
   if (!reveals.length) return done({ status: 'wait', steps, round: d.draw.round });
   const act = live.act;
   const round = d.draw.round;
+  if (act && actNamesProof(dataOf(act))) return bad('draw', round);
   if (!masked && act) {
     const g = versionGate(act, round) || (act.kind === 'joust' ? versionGate(joustCharge(act, entries), round) : null);
     if (g) return g;

@@ -825,13 +825,13 @@ export const HOMESTEAD = {
   grain: ['barley', 'rye', 'oats'],
   recipes: {
     flour:   { name: t('data.homestead.good.flour', null, 'Flour'),            at: 'mill',    minutes: 2.5, in: { grain: 3 }, out: 1 },
-    bread:   { name: t('data.homestead.good.bread', null, 'Bread'),            at: 'bakery',  minutes: 5, in: { flour: 2 }, out: 1, energy: 10 },
-    grilled: { name: t('data.homestead.good.grilled', null, 'Grilled Fish'),   at: 'kitchen', minutes: 7.5, in: { fish: 1 }, out: 1, energy: 12 },
-    pottage: { name: t('data.homestead.good.pottage', null, 'Vegetable Pottage'), at: 'kitchen', minutes: 15, in: { turnip: 1, cabbage: 1, onion: 1 }, out: 2, energy: 16 },
-    stew:    { name: t('data.homestead.good.stew', null, 'Fish Stew'),         at: 'kitchen', minutes: 20, in: { fish: 2, onion: 1, bread: 1 }, out: 2, energy: 24 },
-    catfeast:  { name: t('data.homestead.good.catfeast', null, 'Catfish Feast'),     at: 'kitchen', minutes: 30, in: { catfish: 1 }, out: 8, energy: 20 },
-    sturfeast: { name: t('data.homestead.good.sturfeast', null, 'Sturgeon Banquet'), at: 'kitchen', minutes: 45, in: { sturgeon: 1 }, out: 20, energy: 30 },
-    beer:    { name: t('data.homestead.good.beer', null, 'Beer'),       at: 'brewery', minutes: 15, in: { barley: 3, hops: 3 }, out: 1 },
+    bread:   { name: t('data.homestead.good.bread', null, 'Bread'),            at: 'bakery',  minutes: 48, in: { flour: 2 }, out: 1, energy: 10 },
+    grilled: { name: t('data.homestead.good.grilled', null, 'Grilled Fish'),   at: 'kitchen', minutes: 48, in: { fish: 1 }, out: 1, energy: 12 },
+    pottage: { name: t('data.homestead.good.pottage', null, 'Vegetable Pottage'), at: 'kitchen', minutes: 96, in: { turnip: 1, cabbage: 1, onion: 1 }, out: 2, energy: 16 },
+    stew:    { name: t('data.homestead.good.stew', null, 'Fish Stew'),         at: 'kitchen', minutes: 96, in: { fish: 2, onion: 1, bread: 1 }, out: 2, energy: 24 },
+    catfeast:  { name: t('data.homestead.good.catfeast', null, 'Catfish Feast'),     at: 'kitchen', minutes: 384, in: { catfish: 1 }, out: 8, energy: 20 },
+    sturfeast: { name: t('data.homestead.good.sturfeast', null, 'Sturgeon Banquet'), at: 'kitchen', minutes: 960, in: { sturgeon: 1 }, out: 20, energy: 30 },
+    beer:    { name: t('data.homestead.good.beer', null, 'Beer'),       at: 'brewery', minutes: 24, in: { barley: 3, hops: 3 }, out: 1 },
     clothes: { name: t('data.homestead.good.clothes', null, 'Clothes'), at: 'tailor',  minutes: 30, in: { flax: 4 }, out: 1 },
   },
   batches: [1, 5, 10],
@@ -991,6 +991,21 @@ export const PORT = {
         { kind: 'food', key: 'beer', n: 10 }, { kind: 'food', key: 'clothes', n: 10 }, { kind: 'food', key: 'beer', n: 10 },
       ],
     ],
+  }, {
+    from: Date.UTC(2026, 11, 29),
+    pay: [50, 100, 150],
+    dayMax: 25000,
+    orders: [
+      [
+        { kind: 'food', key: 'grilled', n: 25 }, { kind: 'food', key: 'pottage', n: 19 }, { kind: 'food', key: 'stew', n: 13 }, { kind: 'food', key: 'bread', n: 30 },
+        { kind: 'food', key: 'grilled', n: 25 }, { kind: 'food', key: 'pottage', n: 19 }, { kind: 'food', key: 'bread', n: 30 },
+      ],
+      [
+        { kind: 'food', key: 'clothes', n: 10 }, { kind: 'food', key: 'beer', n: 10 }, { kind: 'food', key: 'clothes', n: 10 }, { kind: 'food', key: 'beer', n: 10 },
+        { kind: 'food', key: 'clothes', n: 10 }, { kind: 'food', key: 'beer', n: 10 }, { kind: 'food', key: 'beer', n: 10 },
+      ],
+      [{ kind: 'gear', rarity: 'rare', n: 10 }, { kind: 'gear', rarity: 'legendary', n: 4 }],
+    ],
   }],
 };
 export const portShip = (now) => Math.floor(now / 86400e3);
@@ -1001,6 +1016,7 @@ export function portOrders(now) {
   return era.orders.map((list) => list[((day % list.length) + list.length) % list.length]);
 }
 export const portPay = (now) => portEra(now).pay;
+export const portDayMax = (now) => portEra(now).dayMax ?? null;
 
 export const MARKET = {
   rarities: ['epic', 'legendary', 'mythic'],
@@ -1024,6 +1040,7 @@ export const MARKET = {
   gemFloor: { common: 50, rare: 100, epic: 300, legendary: 500, mythic: 11600 },
   lotFloorShare: 1 / 3,
   horseTrade: true,
+  heroTrade: false,
   squireFloorPct: 0.8,
   squireTop: 10000000,
   heroBase: { common: 6000, uncommon: 12000, rare: 25000, epic: 60000, legendary: 150000, mythic: 400000 },
