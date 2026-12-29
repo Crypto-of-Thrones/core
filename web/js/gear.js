@@ -416,6 +416,15 @@ export function mountedBonus(g, horses, mercId) {
   return { atk: (b?.atk || 0) + m.atk, def: (b?.def || 0) + m.def, hp: b?.hp || 0, spd: m.spd };
 }
 
+export const VIGIL_GEAR_TIERS = false;
+
+export function vigilBonus(g, horses, mercId, tiers = VIGIL_GEAR_TIERS) {
+  if (tiers) return mountedBonus(g, horses, mercId);
+  const worn = new Set(Object.values(g?.mercs?.[mercId] || {}));
+  const items = (g?.items || []).filter((p) => worn.has(p.id)).map(({ forge, ...p }) => p);
+  return mountedBonus({ ...g, items }, horses, mercId);
+}
+
 export function pvpFighter(f, b, hpScale = 1) {
   if (!b) return f;
   const hp = f.hp + Math.round(b.hp * hpScale);

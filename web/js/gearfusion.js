@@ -102,7 +102,7 @@ export const upgradeCollectOk = (r) => !!r && isId(r.job) && r.pieceOut === r.jo
 
 export const SLOT_RESTATE_KINDS = Object.freeze(['gearUpgradeRevert', 'gearUpgradeSlotFix']);
 
-export function pieceSlots(rows, ids, { minted = false } = {}) {
+export function pieceSlots(rows, ids, { minted = false, slots = SLOTS } = {}) {
   const want = new Set(ids);
   const out = new Map();
   for (const r of rows) {
@@ -112,7 +112,7 @@ export function pieceSlots(rows, ids, { minted = false } = {}) {
     if (minted && SLOT_RESTATE_KINDS.includes(r.kind ?? d.kind)) continue;
     const refs = d.refs;
     if (!refs || typeof refs !== 'object') continue;
-    const put = (id, slot) => { if (want.has(id) && SLOTS.includes(slot)) (out.get(id) || out.set(id, []).get(id)).push([r.seq, slot]); };
+    const put = (id, slot) => { if (want.has(id) && slots.includes(slot)) (out.get(id) || out.set(id, []).get(id)).push([r.seq, slot]); };
     const walk = (v) => {
       if (Array.isArray(v)) { v.forEach(walk); return; }
       if (!v || typeof v !== 'object') return;

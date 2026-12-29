@@ -560,12 +560,25 @@ export const POTIONS = {
     { n: 2500, price: 75000 },
   ],
 };
-export const REPAIR_RANGE = { min: Math.min(...Object.values(POTIONS.repair)), max: Math.max(...Object.values(POTIONS.repair)) };
+export const REPAIR_RANGE = {
+  get min() { return repairPotions({ key: anyOf('common'), mint: MINT200.id }); },
+  get max() { return repairPotions({ key: anyOf('mythic'), mint: MINT_TIER.id }); },
+};
+const anyOf = (rarity) => Object.keys(HEROES).find((k) => HEROES[k].rarity === rarity);
+export const commonRepairs = (n) => Math.floor(n / repairPotions({ key: anyOf('common'), mint: MINT_TIER.id }) + 1e-9);
 export const repairOpen = (shield, max) => shield * 100 <= max * POTIONS.repairAtPct;
-export const potRound = (n) => Math.round(n * 10) / 10;
+export const potRound = (n) => Math.round(n * 100) / 100;
+export const REPAIR_TEN_FROM = Date.UTC(2026, 11, 30, 3);
+export const REPAIR_TEN = Object.freeze({
+  mint1k: Object.freeze({ common: 0.08, uncommon: 0.29, rare: 0.43, epic: 0.57, legendary: 0.85, mythic: 1.06 }),
+  mint200: Object.freeze({ common: 0.02, uncommon: 0.06, rare: 0.09, epic: 0.11, legendary: 0.17, mythic: 0.21 }),
+});
 export const repairPotions = (h, now) => {
-  const n = POTIONS.repair[HEROES[h?.key]?.rarity];
-  return n && isMintTier(h, now) ? Math.max(0.1, potRound(n * tierFactor(h))) : n;
+  const rarity = HEROES[h?.key]?.rarity;
+  const n = POTIONS.repair[rarity];
+  if (!n || !isMintTier(h, now)) return n;
+  if ((now === undefined ? priceNow() : now) >= REPAIR_TEN_FROM) return REPAIR_TEN[isMint200(h) ? 'mint200' : 'mint1k'][rarity];
+  return Math.max(0.1, Math.round(n * tierFactor(h) * 10) / 10);
 };
 
 export const WHEEL_PACKS = [
@@ -1008,6 +1021,23 @@ export const PORT = {
     ],
   }],
 };
+export const PORT_HARD_FROM = Date.UTC(2026, 11, 30);
+const PORT_HARD = {
+  jewel: [{ kind: 'jewel', rarity: 'rare', n: 8 }, { kind: 'jewel', rarity: 'epic', n: 4 }, { kind: 'jewel', rarity: 'legendary', n: 2 }],
+  horse: [{ kind: 'horse', rarity: 'common', n: 8 }, { kind: 'horse', rarity: 'uncommon', n: 5 }],
+  gear: [{ kind: 'gear', rarity: 'legendary', n: 4 }, { kind: 'gear', rarity: 'rare', n: 10 }],
+};
+const PORT_MEDIUM = 50;
+PORT.eras.push({
+  from: PORT_HARD_FROM,
+  pay: [50, 100, 150],
+  dayMax: 25000,
+  orders: [
+    ...PORT.eras[0].orders.map((list, k) => list.map((_, i) => list[(i + (PORT_HARD_FROM - PORT.from) / 86400e3) % list.length])
+      .map((o) => (k === 1 ? { ...o, n: PORT_MEDIUM } : o))),
+    Array.from({ length: 18 }, (_, i) => { const list = Object.values(PORT_HARD)[i % 3]; return list[Math.floor(i / 3) % list.length]; }),
+  ],
+});
 export const portShip = (now) => Math.floor(now / 86400e3);
 const portEra = (now) => PORT.eras.findLast((e) => now >= e.from) || PORT.eras[0];
 export function portOrders(now) {

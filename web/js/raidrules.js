@@ -259,6 +259,10 @@ export function splitPool(pool, n) {
 
 export const champDps = (c, slayer = 0) => (c.atk / c.cd) * (1 + c.crit * (c.critMult - 1)) * (1 + slayer / 100);
 
+export const VIGIL_GEAR_FROM = Date.UTC(2026, 11, 31);
+
+export const geared = (c, b) => (b ? { ...c, atk: c.atk + (b.atk || 0), crit: Math.min(1, c.crit + (b.spd || 0) * 0.01) } : c);
+
 export function rivalChampions(fightId, rarity, n, dpsOf, names = []) {
   const rng = seeded(`${fightId}:${rarity}:rivals`);
   const keys = heroPool(rarity);

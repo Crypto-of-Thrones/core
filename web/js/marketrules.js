@@ -2,6 +2,8 @@ import { HEROES, CASTLES, MARKET, SQUIRE, JEWEL_SLOTS, GEMS, HOMESTEAD, HORSE_FU
 import { forgeLevelOf } from './expedition.js';
 
 export const MARKET_CUT = { from: Date.UTC(2026, 11, 26, 18), div: 10, uncommonJewel: 15 };
+export const MARKET_SPENT = { until: Date.UTC(2026, 11, 29) };
+export const marketSpentAt = (now) => now < MARKET_SPENT.until;
 const CUT_KINDS = new Set(['hero', 'horse', 'gear', 'gem']);
 const cutOf = (l, now) => (CUT_KINDS.has(l.kind) && (now ?? priceNow()) >= MARKET_CUT.from ? MARKET_CUT.div : 1);
 

@@ -1,5 +1,5 @@
 import { BALANCE } from './balance.js';
-import { CASTLE_PACE_END, HEROES, isMint200 } from './data.js';
+import { CASTLE_PACE_END, HEROES, REPAIR_TEN_FROM, isMint200 } from './data.js';
 
 export const DEATH_FROM = Date.UTC(2026, 11, 26, 3);
 
@@ -35,7 +35,13 @@ export const REPAIR_COT = Object.freeze({ common: 1.2, uncommon: 3.6, rare: 4.8,
 
 export const REPAIR_COT_200 = Object.freeze({ common: 1.2, uncommon: 1.2, rare: 1.2, epic: 1.2, legendary: 1.2, mythic: 2.4 });
 
-export const repairCotOf = (h) => (isMint200(h) ? REPAIR_COT_200 : REPAIR_COT)[HEROES[h?.key]?.rarity] || 0;
+export const REPAIR_COT_TEN = Object.freeze({ common: 0.96, uncommon: 3.48, rare: 5.16, epic: 6.84, legendary: 10.2, mythic: 12.72 });
+export const REPAIR_COT_200_TEN = Object.freeze({ common: 0.24, uncommon: 0.72, rare: 1.08, epic: 1.32, legendary: 2.04, mythic: 2.52 });
+
+export const repairCotOf = (h, at) => {
+  const [big, small] = at >= REPAIR_TEN_FROM ? [REPAIR_COT_TEN, REPAIR_COT_200_TEN] : [REPAIR_COT, REPAIR_COT_200];
+  return (isMint200(h) ? small : big)[HEROES[h?.key]?.rarity] || 0;
+};
 
 export const LIFE_DAYS = Object.freeze({ common: 175, uncommon: 50, rare: 34, epic: 25, legendary: 17, mythic: 14 });
 
@@ -130,5 +136,5 @@ export function bookFarm(h, x, at, mult = 1) {
 
 export function bookRepair(h, at) {
   if (h.trial || !deathOn(at) || !farmedOf(h)) return;
-  h.farmed = Math.max(0, farmedOf(h) - repairCotOf(h));
+  h.farmed = Math.max(0, farmedOf(h) - repairCotOf(h, at));
 }

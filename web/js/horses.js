@@ -64,6 +64,7 @@ export function breedFields(x) {
   if (isCoat(x?.coat)) y.coat = x.coat;
   if (Number.isSafeInteger(x?.level) && x.level > 1 && x.level <= 99) y.level = x.level;
   Object.assign(y, kinFields(x));
+  if (x?.war === true) y.war = true;
   return y;
 }
 
@@ -128,6 +129,7 @@ export function normalizeHorses(r) {
     if (typeof p.draw === 'string') q.draw = p.draw;
     if (isKin(p.sire)) q.sire = p.sire;
     if (isKin(p.dam)) q.dam = p.dam;
+    if (p.war === true) q.war = true;
     pairs.push(q);
   }
   if (pairs.length || Array.isArray(r.stable)) out.stable = pairs;
@@ -146,6 +148,7 @@ export function addHorse(r, rarity, extra = null) {
   const kin = kinFields(extra);
   delete kin.kin;
   Object.assign(x, kin);
+  if (extra?.war === true) x.war = true;
   r.items.push(x);
   return x;
 }
